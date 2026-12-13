@@ -1,0 +1,23 @@
+name: Scenario or language request
+description: Propose a new call scenario, or offer native review for a language
+labels: ["scenario"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request type
+      options:
+        - New scenario
+        - Native-speaker review of an existing language
+        - New check
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: >
+        For a scenario, describe the caller's goal and what a correct agent must do or say.
+        For a review, name the language and scenario.
+    validations:
+      required: true
