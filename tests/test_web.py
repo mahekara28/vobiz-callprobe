@@ -44,6 +44,8 @@ def test_index_and_static(client):
     page = client.get("/")
     assert page.status_code == 200 and "callprobe" in page.text
     assert "__VERSION__" not in page.text  # asset URLs are versioned
+    js = client.get("/static/app.js")
+    assert js.status_code == 200 and "/api/events" in js.text
     assert "--vz-primary: #e83c00" in client.get("/static/app.css").text
 
 
