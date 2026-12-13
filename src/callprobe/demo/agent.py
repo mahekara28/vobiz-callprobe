@@ -108,8 +108,12 @@ class DemoAgent:
         else:
             text = script.FALLBACK
         quirks = script.quirks_for(*call.context) if call.context else script.Quirks()
-        await asyncio.sleep(quirks.reply_delay_ms / 1000)
-        clip = self.speech.speak(text, AGENT_VOICE)
+        # Render the reply off the event loop and count that time against the reply delay, so
+        # the demo's latency is the latency it means to have, however busy the machine is.
+        started = time.monotonic()
+        clip = await asyncio.to_thread(self.speech.speak, text, AGENT_VOICE)
+        elapsed = time.monotonic() - started
+        await asyncio.sleep(max(0.0, quirks.reply_delay_ms / 1000 - elapsed))
         await self._play(ws, call, clip, f"turn-{call.turn}")
 
     async def _handle(self, ws: ServerConnection) -> None:

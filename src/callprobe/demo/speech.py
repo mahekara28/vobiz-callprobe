@@ -9,6 +9,7 @@ else (timing, barge-in, scoring) runs exactly as on a real call.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 import unicodedata
@@ -25,6 +26,7 @@ def _ms_per_char(text: str) -> int:
     return 150 if wide > len(text) / 2 else 55
 
 
+@functools.lru_cache(maxsize=512)
 def murmur(text: str, voice: str) -> bytes:
     """A deterministic, speech-like clip for ``text`` spoken by ``voice``."""
     seed = int(hashlib.sha256(f"{voice}:{text}".encode()).hexdigest()[:8], 16)
