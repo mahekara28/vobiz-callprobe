@@ -198,6 +198,7 @@ class Runner:
             case.checks = await run_checks(ctx, self.checks)
             case.turns = _turns(rec, transcripts)
             case.error = rec.error
+            case.marks = [{"t": round(t, 3), "kind": "clearAudio"} for t in rec.clears]
             case_dir = self.run_dir / scenario.id / language
             for i, turn in enumerate(caller_turns):
                 self._save_audio(case_dir, f"caller-{i + 1}", turn.audio, case)

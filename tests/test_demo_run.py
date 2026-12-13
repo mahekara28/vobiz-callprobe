@@ -33,5 +33,7 @@ async def test_barge_in_flags_spanish(tmp_path):
     result = await run(tmp_path, "barge-in", ["en", "es"])
     en, es = result.case("barge-in", "en"), result.case("barge-in", "es")
     assert en.check("barge_in").status is Status.PASS, en.check("barge_in").detail
+    assert [m["kind"] for m in en.marks] == ["clearAudio"]  # kept for the timeline
+    assert es.marks == []
     assert es.check("barge_in").status is Status.FAIL
     assert "never sent clearAudio" in es.check("barge_in").detail
