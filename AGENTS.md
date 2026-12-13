@@ -31,14 +31,19 @@ src/callprobe/
   languages.py    the 15 Gradium languages and default voices
   scenarios.py    scenario YAML schema and loader
   scenarios/      built-in scenarios (data, reviewed per language)
-  gradium/        Gradium TTS and STT WebSocket clients, voice catalog
-  emulator.py     stands in for Vobiz on one call and records a timeline
-  checks/         one module per score (latency, barge_in, language, readback, task)
-  runner.py       scenario x language matrix
-  report/         results.json, markdown and HTML report cards
+  gradium/        Gradium TTS and STT WebSocket clients, voice catalog, audio cache
+  emulator.py     stands in for Vobiz on one call (real-time frames, simulated playback)
+  recording.py    the call timeline and playback model every check reads
+  checks/         one module per score (language, latency, timing, readback, task)
+  runner.py       scenario x language matrix, concurrency, progress events
+  results.py      results.json and call audio on disk
+  report.py       markdown report card
+  config.py       callprobe.yaml and .env
   cli.py          `callprobe` command
-tests/            pytest; fakes for Gradium, Vobiz and the agent live in tests/fakes/
-docs/             architecture, scenarios, checks
+  web/            FastAPI dashboard; static/ is plain HTML, CSS and JS (no build step)
+  demo/           offline demo agent, simulated speech, the deliberate flaws in script.py
+tests/            pytest; fakes for Gradium and agents live in tests/fakes/
+docs/             architecture, checks, scenarios, screenshots
 ```
 
 ## Conventions
@@ -82,3 +87,7 @@ docs/             architecture, scenarios, checks
   `--concurrency` low on free keys.
 - Timing matters: the emulator sends audio in real time. Do not "speed up" calls in tests by
   skipping sleeps in production code; inject a clock instead.
+- The demo's flaws are product behaviour: `tests/test_demo_run.py` asserts each one is caught. If
+  you change `demo/script.py`, keep that test and the README's flaw table in step.
+- The dashboard follows Vobiz's palette (`--vz-*` in `web/static/app.css`) but uses its own mark;
+  never add Vobiz's or Gradium's logos.
