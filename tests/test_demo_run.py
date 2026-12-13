@@ -37,3 +37,14 @@ async def test_barge_in_flags_spanish(tmp_path):
     assert es.marks == []
     assert es.check("barge_in").status is Status.FAIL
     assert "never sent clearAudio" in es.check("barge_in").detail
+
+
+async def test_demo_runs_again_in_the_same_folder(tmp_path):
+    # Regression: a second demo run reused caller audio cached by the first, which the new
+    # demo agent could not recognise, so every caller got "Sorry, could you say that again?".
+    first = await run(tmp_path, "order-readback", ["en"])
+    second = await run(tmp_path, "order-readback", ["en"])
+    for result in (first, second):
+        case = result.case("order-readback", "en")
+        assert case.status is Status.PASS, [(c.check, c.detail) for c in case.checks]
+    assert not (tmp_path / ".demo-cache").exists()
