@@ -48,6 +48,23 @@ async def test_readback_pass_and_fail():
     assert bad.detail == "expected 48213; agent said 48218"
 
 
+async def test_readback_is_judged_per_reply():
+    # "...four eight" at the end of one reply and "two one three" at the start of the next
+    # must not join into a false 48213.
+    rec = recording([(1.0, 2.0, False), (4.0, 5.0, False)], [(2.5, SPEECH), (5.5, SPEECH)])
+    ctx = context(rec, t0="Your code starts four eight.", t1="Two one three is the rest.")
+    result = await ReadbackCheck().run(ctx)
+    assert result.status is Status.FAIL
+    assert result.detail == "expected 48213; agent said 48, 213"
+
+
+async def test_readback_reports_distinct_digits_once():
+    rec = recording([(1.0, 2.0, False), (4.0, 5.0, False)], [(2.5, SPEECH), (5.5, SPEECH)])
+    ctx = context(rec, t0="It is 48218.", t1="Yes, 48218.")
+    result = await ReadbackCheck().run(ctx)
+    assert result.detail == "expected 48213; agent said 48218"
+
+
 async def test_readback_fails_without_transcripts():
     rec = recording([(1.0, 2.0, False)], [])
     result = await ReadbackCheck().run(context(rec))
