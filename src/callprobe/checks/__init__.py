@@ -9,11 +9,14 @@ from callprobe.checks.base import (
     run_checks,
 )
 from callprobe.checks.latency import LatencyCheck
+from callprobe.checks.timing import BargeInCheck, GapsCheck
 
 __all__ = [
+    "BargeInCheck",
     "CallContext",
     "Check",
     "CheckResult",
+    "GapsCheck",
     "LatencyCheck",
     "Status",
     "Thresholds",
