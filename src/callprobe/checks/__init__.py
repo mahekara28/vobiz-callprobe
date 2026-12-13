@@ -8,6 +8,7 @@ from callprobe.checks.base import (
     Thresholds,
     run_checks,
 )
+from callprobe.checks.language import LanguageCheck
 from callprobe.checks.latency import LatencyCheck
 from callprobe.checks.timing import BargeInCheck, GapsCheck
 
@@ -17,6 +18,7 @@ __all__ = [
     "Check",
     "CheckResult",
     "GapsCheck",
+    "LanguageCheck",
     "LatencyCheck",
     "Status",
     "Thresholds",
