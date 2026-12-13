@@ -149,14 +149,18 @@ class ReadbackCheck:
         expected = ctx.scenario.expect_digits
         if not expected:
             return CheckResult(self.name, Status.SKIP, "scenario expects no read-back")
-        spoken = {turn: digit_stream(t.text, ctx.language) for turn, t in ctx.transcripts.items()}
-        heard = "".join(spoken[t] for t in sorted(spoken))
-        missing = [d for d in expected if d not in heard]
-        data: dict[str, object] = {"expected": list(expected), "heard_digits": heard}
+        # Judged per reply: digits from two different replies must not join into a false match.
+        spoken = [
+            digit_stream(ctx.transcripts[turn].text, ctx.language)
+            for turn in sorted(ctx.transcripts)
+        ]
+        missing = [d for d in expected if not any(d in reply for reply in spoken)]
+        said = list(dict.fromkeys(reply for reply in spoken if reply))  # distinct, in order
+        data: dict[str, object] = {"expected": list(expected), "heard_digits": said}
         if not ctx.transcripts:
             return CheckResult(self.name, Status.FAIL, "no agent speech was transcribed", data=data)
         if missing:
-            shown = heard or "no digits"
+            shown = ", ".join(said) or "no digits"
             return CheckResult(
                 self.name,
                 Status.FAIL,

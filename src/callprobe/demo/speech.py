@@ -29,17 +29,21 @@ def _ms_per_char(text: str) -> int:
 @functools.lru_cache(maxsize=512)
 def murmur(text: str, voice: str) -> bytes:
     """A deterministic, speech-like clip for ``text`` spoken by ``voice``."""
-    seed = int(hashlib.sha256(f"{voice}:{text}".encode()).hexdigest()[:8], 16)
-    f0 = 110 + seed % 110  # voice pitch, 110-220 Hz
+    voice_seed = int(hashlib.sha256(voice.encode()).hexdigest()[:8], 16)
+    digest = hashlib.sha256(f"{voice}:{text}".encode()).digest()
+    f0 = 110 + voice_seed % 110  # the voice's pitch, 110-220 Hz
     ms = min(MAX_CLIP_MS, max(400, len(text) * _ms_per_char(text)))
     n = audio.SAMPLE_RATE * ms // 1000
-    syllable = 0.17 + (seed % 5) / 100
+    syllable = 0.17 + (voice_seed % 5) / 100
     samples = []
     for i in range(n):
         t = i / audio.SAMPLE_RATE
-        phase = (t % syllable) / syllable
+        index, phase = divmod(t / syllable, 1.0)
         envelope = math.sin(math.pi * phase) ** 2
-        pitch = f0 * (1 + 0.08 * math.sin(2 * math.pi * 3 * t + seed % 7))
+        # every syllable gets its own intonation from the text's hash, so two different texts
+        # never share a waveform (otherwise a short clip could be "heard" inside a longer one)
+        accent = (digest[int(index) % len(digest)] - 128) / 640
+        pitch = f0 * (1 + accent + 0.04 * math.sin(2 * math.pi * 3 * t))
         value = sum(math.sin(2 * math.pi * pitch * k * t) / k for k in (1, 2, 3, 4))
         samples.append(int(5200 * envelope * value))
     return audio.pcm16_to_ulaw(samples)

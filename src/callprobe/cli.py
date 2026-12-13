@@ -89,6 +89,27 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return 0  # the demo agent fails some checks on purpose
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from callprobe.web.server import create_app
+    except ImportError:
+        hint = "the dashboard needs the web extra: pip install 'callprobe[web]'"
+        raise ConfigError(hint) from None
+    url = f"http://{args.host}:{args.port}"
+    print(f"callprobe dashboard on {url}  (results in {args.out}/, Ctrl+C to stop)")
+    if args.host not in ("127.0.0.1", "localhost"):
+        warning = "warning: the dashboard can start billed runs; do not expose it publicly"
+        print(warning, file=sys.stderr)
+    if args.open:
+        import webbrowser
+
+        webbrowser.open(url)
+    uvicorn.run(create_app(args.out), host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     run = results.load(args.run_dir)
     if args.stdout:
@@ -157,6 +178,13 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--concurrency", type=int, default=5)
     demo.add_argument("--out", type=Path, default=Path("callprobe-results"))
     demo.set_defaults(func=cmd_demo)
+
+    ui = sub.add_parser("ui", help="open the web dashboard (needs callprobe[web])")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=8787)
+    ui.add_argument("--out", type=Path, default=Path("callprobe-results"))
+    ui.add_argument("--open", action="store_true", help="open it in your browser")
+    ui.set_defaults(func=cmd_ui)
 
     rep = sub.add_parser("report", help="re-render report.md for a finished run")
     rep.add_argument("run_dir", type=Path)

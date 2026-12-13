@@ -44,6 +44,7 @@ class CaseResult:
     turns: list[TurnSummary] = field(default_factory=list)
     duration_s: float = 0.0
     audio: dict[str, str] = field(default_factory=dict)  # name -> path relative to the run dir
+    marks: list[dict[str, Any]] = field(default_factory=list)  # timeline events, e.g. clearAudio
     error: str | None = None
 
     @property

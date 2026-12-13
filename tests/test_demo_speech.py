@@ -18,6 +18,14 @@ def test_cjk_text_gets_more_time_per_character():
     )
 
 
+def test_different_texts_never_share_a_waveform_prefix():
+    # Regression: clips used to be shaped only by a few hash-derived parameters, so a short
+    # clip could be identical to the start of a longer one and be "heard" inside it.
+    texts = [f"Reply number {i} for the demo agent." for i in range(200)]
+    heads = {murmur(t, "demo-agent")[: audio.SAMPLE_RATE // 2] for t in texts}
+    assert len(heads) == len(texts)
+
+
 async def test_transcribe_finds_clips_inside_a_recording():
     speech = SimulatedSpeech()
     a = await speech.synthesize("Hello there friend", "v")

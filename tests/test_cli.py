@@ -60,6 +60,25 @@ def test_demo_rejects_languages_it_does_not_speak(tmp_path, capsys):
     assert "the demo agent speaks" in capsys.readouterr().err
 
 
+def test_ui_command_serves_the_dashboard(tmp_path, monkeypatch, capsys):
+    import uvicorn
+
+    seen = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(app=app, **kw))
+    assert main(["ui", "--port", "9999", "--out", str(tmp_path)]) == 0
+    assert seen["port"] == 9999 and seen["host"] == "127.0.0.1"
+    assert any(getattr(r, "path", "") == "/api/meta" for r in seen["app"].routes)
+    assert "http://127.0.0.1:9999" in capsys.readouterr().out
+
+
+def test_ui_warns_when_exposed(tmp_path, monkeypatch, capsys):
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    main(["ui", "--host", "0.0.0.0", "--out", str(tmp_path)])
+    assert "do not expose it publicly" in capsys.readouterr().err
+
+
 def test_report_command(tmp_path, capsys):
     save(RunResult(id="r", started_at="t", target="ws://x"), tmp_path)
     assert main(["report", str(tmp_path), "--stdout"]) == 0
