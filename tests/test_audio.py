@@ -57,3 +57,26 @@ def test_read_wav_rejects_other_formats(tmp_path):
     bad.write_bytes(b"not a wav at all")
     with pytest.raises(ValueError, match="not a WAV"):
         audio.read_wav(bad)
+
+
+def test_level_of_silence_and_tone():
+    assert audio.level_dbfs(audio.silence(20)) == float("-inf")
+    assert audio.level_dbfs(b"") == float("-inf")
+    loud = audio.level_dbfs(tone(20, amplitude=16000))
+    quiet = audio.level_dbfs(tone(20, amplitude=100))
+    assert -12 < loud < 0
+    assert quiet < audio.SPEECH_DBFS < loud
+
+
+def test_speech_spans_bridge_short_pauses():
+    clip = audio.silence(500) + tone(300) + audio.silence(100) + tone(300) + audio.silence(600)
+    clip += tone(200)
+    spans = audio.speech_spans(clip)
+    assert len(spans) == 2
+    assert spans[0] == pytest.approx((0.5, 1.2))
+    assert spans[1][0] == pytest.approx(1.8)
+
+
+def test_first_speech():
+    assert audio.first_speech_s(audio.silence(400)) is None
+    assert audio.first_speech_s(audio.silence(400) + tone(100)) == pytest.approx(0.4)

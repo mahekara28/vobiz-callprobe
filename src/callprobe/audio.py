@@ -7,6 +7,7 @@ resample: it only needs to slice, pad, measure and save mu-law audio.
 
 from __future__ import annotations
 
+import math
 import struct
 from array import array
 from collections.abc import Iterator
@@ -103,3 +104,45 @@ def read_wav(path: Path) -> bytes:
             return body
         pos += 8 + size + (size & 1)
     raise ValueError(f"{path} has no data chunk")
+
+
+SPEECH_DBFS = -45.0  # frames louder than this count as speech; line noise sits well below
+
+
+def level_dbfs(frame: bytes) -> float:
+    """RMS level of mu-law audio in dBFS (0 is full scale, silence is -inf)."""
+    if not frame:
+        return float("-inf")
+    pcm = ULAW_TO_PCM
+    energy = sum(pcm[b] * pcm[b] for b in frame) / len(frame)
+    if energy == 0:
+        return float("-inf")
+    return 10 * math.log10(energy / (32768.0 * 32768.0))
+
+
+def speech_spans(
+    ulaw: bytes, threshold_dbfs: float = SPEECH_DBFS, min_gap_ms: int = 200
+) -> list[tuple[float, float]]:
+    """Find where speech is, as ``(start_s, end_s)`` spans.
+
+    Frames above ``threshold_dbfs`` are speech. Pauses shorter than ``min_gap_ms`` (between
+    words) are bridged so a sentence comes back as one span.
+    """
+    spans: list[tuple[float, float]] = []
+    frame_s = FRAME_MS / 1000
+    max_gap = min_gap_ms / 1000
+    for i, frame in enumerate(frames(ulaw)):
+        if level_dbfs(frame) < threshold_dbfs:
+            continue
+        start, end = i * frame_s, (i + 1) * frame_s
+        if spans and start - spans[-1][1] <= max_gap:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+    return spans
+
+
+def first_speech_s(ulaw: bytes, threshold_dbfs: float = SPEECH_DBFS) -> float | None:
+    """Offset of the first speech frame, or ``None`` if the audio is all silence."""
+    spans = speech_spans(ulaw, threshold_dbfs)
+    return spans[0][0] if spans else None
