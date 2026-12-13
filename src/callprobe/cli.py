@@ -73,6 +73,22 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    from callprobe.demo.run import DEMO_LANGUAGES, demo_config, run_demo
+
+    langs = [lang.code for lang in languages.parse_list(args.languages)] if args.languages else None
+    unknown = [code for code in langs or [] if code not in DEMO_LANGUAGES]
+    if unknown:
+        raise ConfigError(f"the demo agent speaks {', '.join(DEMO_LANGUAGES)}, not {unknown[0]}")
+    ids = [s for s in (args.scenarios or "").split(",") if s] or None
+    config = demo_config(args.out, langs, ids, args.concurrency)
+    print("demo mode: simulated agent and simulated speech, no API keys or calls")
+    run = asyncio.run(run_demo(config, print_event))
+    path = report.write(run, config.out_dir / run.id)
+    print(f"report: {path}")
+    return 0  # the demo agent fails some checks on purpose
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     run = results.load(args.run_dir)
     if args.stdout:
@@ -134,6 +150,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--config", type=Path, help="config file (default ./callprobe.yaml)")
     run.add_argument("--no-judge", action="store_true", help="skip the task-completion check")
     run.set_defaults(func=cmd_run)
+
+    demo = sub.add_parser("demo", help="run against the built-in demo agent, offline, no keys")
+    demo.add_argument("--languages", help="any of en,hi,ar,ja,es (default all five)")
+    demo.add_argument("--scenarios", help="comma-separated scenario ids (default: all)")
+    demo.add_argument("--concurrency", type=int, default=5)
+    demo.add_argument("--out", type=Path, default=Path("callprobe-results"))
+    demo.set_defaults(func=cmd_demo)
 
     rep = sub.add_parser("report", help="re-render report.md for a finished run")
     rep.add_argument("run_dir", type=Path)
