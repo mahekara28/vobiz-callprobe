@@ -144,11 +144,16 @@ export ANTHROPIC_API_KEY=...          # optional: enables the task-completion ju
 callprobe run --target http://127.0.0.1:5050/answer --via-answer-host --languages hi,ar,ja,es
 ```
 
+Each call prints one line as it finishes, then the path of the report card. This is real output
+from the demo agent; a live run looks the same:
+
 ```
-callprobe run 20261213-202209: 12 calls -> http://127.0.0.1:5050/answer
-  PASS  order-readback/hi  language:pass latency:pass gaps:pass barge_in:skip readback:pass task:pass
-  FAIL  order-readback/ar  language:pass latency:pass gaps:pass barge_in:skip readback:fail task:fail
+callprobe run 20261213-202209: 15 calls -> ws://127.0.0.1:<port>/media/demo
+  PASS  barge-in/en  language:pass latency:pass gaps:pass barge_in:pass readback:skip task:skip
+  FAIL  barge-in/es  language:pass latency:pass gaps:pass barge_in:fail readback:skip task:skip
+  FAIL  order-readback/ar  language:pass latency:pass gaps:pass barge_in:skip readback:fail task:skip
   ...
+done: 10 pass, 5 fail
 report: callprobe-results/20261213-202209/report.md
 ```
 
