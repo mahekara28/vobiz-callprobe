@@ -45,6 +45,21 @@ def test_run_without_gradium_key(tmp_path, monkeypatch, capsys):
     assert "GRADIUM_API_KEY is not set" in capsys.readouterr().err
 
 
+def test_demo_command(tmp_path, capsys):
+    out = tmp_path / "out"
+    code = main(["demo", "--languages", "en", "--scenarios", "order-readback", "--out", str(out)])
+    assert code == 0
+    printed = capsys.readouterr().out
+    assert "demo mode" in printed and "PASS  order-readback/en" in printed
+    (report_md,) = out.glob("*/report.md")
+    assert "Demo mode" in report_md.read_text(encoding="utf-8")
+
+
+def test_demo_rejects_languages_it_does_not_speak(tmp_path, capsys):
+    assert main(["demo", "--languages", "fi", "--out", str(tmp_path)]) == 2
+    assert "the demo agent speaks" in capsys.readouterr().err
+
+
 def test_report_command(tmp_path, capsys):
     save(RunResult(id="r", started_at="t", target="ws://x"), tmp_path)
     assert main(["report", str(tmp_path), "--stdout"]) == 0
