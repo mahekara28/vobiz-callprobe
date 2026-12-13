@@ -81,3 +81,13 @@ def test_select():
     assert scenarios.select([s], ["demo"]) == [s]
     with pytest.raises(ScenarioError, match="unknown scenario"):
         scenarios.select([s], ["nope"])
+
+
+def test_builtin_scenarios_load_and_cover_starter_languages():
+    builtin = {s.id: s for s in scenarios.builtin()}
+    assert set(builtin) == {"appointment", "barge-in", "order-readback"}
+    for scenario in builtin.values():
+        assert {"en", "hi", "ar", "ja", "es"} <= set(scenario.locales)
+    assert builtin["order-readback"].expect_digits == ("48213",)
+    assert builtin["barge-in"].tests_barge_in
+    assert not builtin["appointment"].tests_barge_in

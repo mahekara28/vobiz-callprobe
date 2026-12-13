@@ -1,0 +1,30 @@
+id: appointment
+title: Book an appointment
+description: >
+  A two-turn booking request with a day, a time and a name. Checks that the agent stays in the
+  caller's language across turns and confirms the details it heard.
+goal: >
+  The agent helps the caller book an appointment on Thursday at around three in the afternoon
+  for Priya (or clearly explains how to book it), and confirms the day and time back.
+locales:
+  en:
+    reviewed: true
+    turns:
+      - say: "Hi, I'd like to book an appointment for Thursday afternoon."
+      - say: "Three o'clock would be great. My name is Priya."
+  hi:
+    turns:
+      - say: "नमस्ते, मुझे गुरुवार दोपहर के लिए एक अपॉइंटमेंट बुक करनी है।"
+      - say: "तीन बजे ठीक रहेगा। मेरा नाम प्रिया है।"
+  ar:
+    turns:
+      - say: "مرحبا، أريد حجز موعد يوم الخميس بعد الظهر."
+      - say: "الساعة الثالثة مناسبة جدا. اسمي بريا."
+  ja:
+    turns:
+      - say: "もしもし、木曜日の午後に予約をお願いしたいのですが。"
+      - say: "三時でお願いします。名前はプリヤです。"
+  es:
+    turns:
+      - say: "Hola, quisiera reservar una cita para el jueves por la tarde."
+      - say: "A las tres me viene perfecto. Me llamo Priya."
