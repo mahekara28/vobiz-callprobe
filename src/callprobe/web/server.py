@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -226,9 +226,10 @@ def create_app(out_dir: Path = Path("callprobe-results")) -> FastAPI:
     if STATIC.joinpath("index.html").is_file():  # the API also works without the dashboard
 
         @app.get("/", include_in_schema=False)
-        def index() -> FileResponse:
-            with resources.as_file(STATIC / "index.html") as path:
-                return FileResponse(path)
+        def index() -> HTMLResponse:
+            # stamp the version into asset URLs so a browser never mixes old CSS with new JS
+            page = STATIC.joinpath("index.html").read_text(encoding="utf-8")
+            return HTMLResponse(page.replace("__VERSION__", __version__))
 
         with resources.as_file(STATIC) as static_path:
             app.mount("/static", StaticFiles(directory=static_path), name="static")

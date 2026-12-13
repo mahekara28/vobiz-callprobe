@@ -40,6 +40,13 @@ def client(out_dir):
         yield c
 
 
+def test_index_and_static(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "callprobe" in page.text
+    assert "__VERSION__" not in page.text  # asset URLs are versioned
+    assert "--vz-primary: #e83c00" in client.get("/static/app.css").text
+
+
 def test_meta(client, monkeypatch):
     monkeypatch.delenv("GRADIUM_API_KEY", raising=False)
     meta = client.get("/api/meta").json()
