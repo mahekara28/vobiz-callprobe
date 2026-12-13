@@ -1,0 +1,35 @@
+id: barge-in
+title: Interrupt a long answer
+description: >
+  The caller asks an open question that invites a long reply, then cuts in while the agent is
+  still talking. A good agent stops within about half a second and answers the new question.
+goal: >
+  The agent stops its long answer when interrupted and then answers only the follow-up question
+  about Sunday opening hours.
+locales:
+  en:
+    reviewed: true
+    turns:
+      - say: "Can you tell me about your opening hours and your delivery options?"
+      - say: "Sorry, just the Sunday opening hours, please."
+        interrupt_after_ms: 1500
+  hi:
+    turns:
+      - say: "क्या आप मुझे अपने खुलने के समय और डिलीवरी के विकल्पों के बारे में बता सकते हैं?"
+      - say: "माफ़ कीजिए, बस रविवार का समय बता दीजिए।"
+        interrupt_after_ms: 1500
+  ar:
+    turns:
+      - say: "هل يمكنك أن تخبرني عن مواعيد العمل وخيارات التوصيل؟"
+      - say: "عذرا، فقط مواعيد يوم الأحد من فضلك."
+        interrupt_after_ms: 1500
+  ja:
+    turns:
+      - say: "営業時間と配達の方法について教えていただけますか？"
+      - say: "すみません、日曜日の営業時間だけ教えてください。"
+        interrupt_after_ms: 1500
+  es:
+    turns:
+      - say: "¿Me puede contar sus horarios y las opciones de entrega?"
+      - say: "Perdón, solo el horario del domingo, por favor."
+        interrupt_after_ms: 1500
