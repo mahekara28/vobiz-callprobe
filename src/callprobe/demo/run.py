@@ -25,7 +25,9 @@ def demo_config(
         scenarios=scenarios.select(scenarios.builtin(), scenario_ids),
         languages=languages or DEMO_LANGUAGES,
         out_dir=out_dir,
-        cache_dir=out_dir / ".demo-cache",
+        # No disk cache: simulated speech is free, and the demo agent only recognises clips
+        # synthesized in this process, so cached audio from an earlier run would be unheard.
+        cache_dir=None,
         concurrency=concurrency,
         timing=Timing(greeting_timeout_s=4, reply_timeout_s=6, quiet_s=0.8),
         demo=True,

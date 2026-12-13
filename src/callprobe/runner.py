@@ -83,7 +83,7 @@ class RunConfig:
     scenarios: list[Scenario]
     languages: list[str]
     out_dir: Path = Path("callprobe-results")
-    cache_dir: Path = Path(".callprobe-cache")
+    cache_dir: Path | None = Path(".callprobe-cache")  # None: synthesize every time
     voices: dict[str, str] = field(default_factory=dict)
     concurrency: int = 1
     via_answer_host: bool = False
@@ -150,7 +150,7 @@ class Runner:
         self.speech = speech
         self.checks = default_checks(judge)
         self.emit: EventSink = on_event or (lambda event: None)
-        self.cache = AudioCache(config.cache_dir)
+        self.cache = AudioCache(config.cache_dir) if config.cache_dir else None
         self.run = RunResult(
             id=run_id or new_run_id(), started_at=_now(), target=config.target, demo=config.demo
         )
@@ -163,9 +163,12 @@ class Runner:
         locale = scenario.locales[language]
         turns = []
         for turn in locale.turns:
-            data = await self.cache.fetch(
-                self.config.tts_model, voice, turn.say, self.speech.synthesize
-            )
+            if self.cache is None:
+                data = await self.speech.synthesize(turn.say, voice)
+            else:
+                data = await self.cache.fetch(
+                    self.config.tts_model, voice, turn.say, self.speech.synthesize
+                )
             turns.append(CallerTurn(turn.say, data, turn.pause_ms, turn.interrupt_after_ms))
         return turns
 
