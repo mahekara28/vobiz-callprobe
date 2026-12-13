@@ -61,6 +61,47 @@ async def test_silent_agent_times_out_without_hanging():
     assert rec.ended_at < 5
 
 
+LONG = "Our opening hours and delivery options are many and varied. " * 4
+
+
+async def interrupted_call(agent: FakeAgent):
+    agent = await started(agent)
+    try:
+        return await run_call(
+            agent.url,
+            [turn("Tell me everything."), turn("Just Sunday, please.", interrupt_after_ms=600)],
+            FAST,
+        )
+    finally:
+        await agent.stop()
+
+
+async def test_barge_in_agent_that_stops():
+    rec = await interrupted_call(FakeAgent(reply=lambda t: LONG if t == 0 else "Ten to six."))
+    assert rec.error is None
+    cut_in = rec.caller_turns[1]
+    assert cut_in.interrupts
+    reply0 = rec.agent_turn(0)
+    # the caller cut in about 600 ms into the long reply, while it was still playing
+    assert cut_in.start - reply0.first_audio_at == pytest.approx(0.6, abs=0.15)
+    assert reply0.play_end is not None and reply0.play_end > cut_in.start
+    # the agent cleared within a few frames of the caller starting
+    assert rec.clears, "agent should have sent clearAudio"
+    assert 0 < rec.clears[0] - cut_in.start < 0.3
+    assert rec.audible_until(cut_in.start) == pytest.approx(rec.clears[0])
+    assert rec.agent_turn(1).chunks, "agent should answer the interruption"
+
+
+async def test_barge_in_agent_that_keeps_talking():
+    rec = await interrupted_call(
+        FakeAgent(reply=lambda t: LONG if t == 0 else "Ten to six.", honors_barge_in=False)
+    )
+    cut_in = rec.caller_turns[1]
+    assert rec.clears == []
+    # without a clear the line stays busy until the long reply has played out
+    assert rec.audible_until(cut_in.start) - cut_in.start > 2.0
+
+
 @pytest.mark.parametrize("path", ["/media/wrong"])
 async def test_rejected_socket_is_recorded_as_error(path):
     agent = await started(FakeAgent())

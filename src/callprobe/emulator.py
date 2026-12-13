@@ -173,16 +173,35 @@ class Emulator:
                 return
             await asyncio.sleep(audio.FRAME_MS / 1000)
 
+    def _first_audio_after(self, t: float) -> float | None:
+        return next((c.at for c in self.rec.chunks if c.at > t), None)
+
     async def _drive(self) -> None:
+        """Play the caller's side of the conversation.
+
+        A normal turn waits for the agent's previous reply to finish, pauses, then speaks.
+        An interrupting turn (``interrupt_after_ms``) speaks that long after the agent's reply
+        *started*, while it is still talking, which is how the barge-in check gets its data.
+        If the agent never replies, the caller carries on after ``reply_timeout_s``.
+        """
+        reply_started: float | None = None
         if await self._wait_for_audio_after(-1.0, self.timing.greeting_timeout_s):
-            await self._wait_until_agent_done()
+            reply_started = self._first_audio_after(-1.0)
         for i, turn in enumerate(self.turns):
-            await asyncio.sleep(turn.pause_ms / 1000)
+            if turn.interrupt_after_ms is not None and reply_started is not None:
+                cut_in_at = reply_started + turn.interrupt_after_ms / 1000
+                await asyncio.sleep(max(0.0, cut_in_at - self.now()))
+            else:
+                await self._wait_until_agent_done()
+                await asyncio.sleep(turn.pause_ms / 1000)
             self._out.speak(i, turn.audio)
             await self._spoken[i].wait()
             end = self.rec.caller_turns[i].end or self.now()
+            reply_started = None
             if await self._wait_for_audio_after(end, self.timing.reply_timeout_s):
-                await self._wait_until_agent_done()
+                reply_started = self._first_audio_after(end)
+        if reply_started is not None:
+            await self._wait_until_agent_done()
 
     async def run(self) -> CallRecording:
         self._t0 = self._clock()
