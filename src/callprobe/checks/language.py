@@ -91,9 +91,11 @@ class LanguageCheck:
         wrong: list[str] = []
         for turn in ctx.recording.agent_turns():
             text = ctx.reply_text(turn.index)
-            if not text:
+            # The greeting is spoken before the agent has heard the caller, in whatever language
+            # it is configured to open with, so only replies are held to the caller's language.
+            if not text or turn.index < 0:
                 continue
-            label = "greeting" if turn.index < 0 else f"turn {turn.index + 1}"
+            label = f"turn {turn.index + 1}"
             found = detect(text)
             per_turn[label] = found or "unclear"
             if found is not None and found != expected:

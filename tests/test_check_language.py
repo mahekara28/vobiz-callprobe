@@ -39,12 +39,12 @@ async def test_language_pass():
     ctx = context(
         rec,
         "hi",
-        greeting="नमस्ते, मैं आपकी क्या मदद कर सकती हूँ?",
+        greeting="Hello, how can I help you today?",  # fixed opening line: not judged
         t0="आपका ऑर्डर नंबर चार आठ दो एक तीन है।",
     )
     result = await LanguageCheck().run(ctx)
     assert result.status is Status.PASS
-    assert result.data == {"greeting": "hi", "turn 1": "hi"}
+    assert result.data == {"turn 1": "hi"}
 
 
 async def test_language_fails_on_switch_to_english():
