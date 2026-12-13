@@ -5,6 +5,7 @@ caller, and STT turns the agent's replies back into text so they can be scored.
 """
 
 from callprobe.gradium.client import GradiumConfig, GradiumError
+from callprobe.gradium.stt import Transcript, Word, transcribe
 from callprobe.gradium.tts import synthesize
 
-__all__ = ["GradiumConfig", "GradiumError", "synthesize"]
+__all__ = ["GradiumConfig", "GradiumError", "Transcript", "Word", "synthesize", "transcribe"]
