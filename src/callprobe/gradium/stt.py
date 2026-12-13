@@ -9,12 +9,37 @@ Gradium detect it (which is what the language check wants: it must not hint the 
 from __future__ import annotations
 
 import base64
+import unicodedata
 from dataclasses import dataclass, field
 
 from callprobe.gradium.client import GradiumConfig, Session
 
 STT_PATH = "/api/speech/asr"
 CHUNK_BYTES = 640  # 80 ms of mu-law 8 kHz, Gradium's frame size
+
+
+def _unspaced(ch: str) -> bool:
+    """Characters of scripts that do not separate words with spaces (kana, kanji, CJK marks)."""
+    return unicodedata.east_asian_width(ch) in ("W", "F")
+
+
+def close_unspaced_gaps(text: str) -> str:
+    """Drop whitespace that sits between two characters of an unspaced script."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        if not text[i].isspace():
+            out.append(text[i])
+            i += 1
+            continue
+        j = i
+        while j < len(text) and text[j].isspace():
+            j += 1
+        between_unspaced = out and j < len(text) and _unspaced(out[-1]) and _unspaced(text[j])
+        if not between_unspaced:
+            out.append(" ")
+        i = j
+    return "".join(out)
 
 
 @dataclass(frozen=True)
@@ -30,7 +55,10 @@ class Transcript:
 
     @property
     def text(self) -> str:
-        return " ".join(w.text for w in self.words)
+        """The words as text. Gradium separates Japanese characters with spaces, within and
+        between its words (seen on the live API); those spaces are removed, as Japanese and
+        Chinese are written without them. Spaces next to other scripts are kept."""
+        return close_unspaced_gaps(" ".join(w.text for w in self.words))
 
     @property
     def empty(self) -> bool:

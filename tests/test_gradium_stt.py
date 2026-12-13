@@ -1,7 +1,7 @@
 import pytest
 
 from callprobe.gradium import GradiumError, synthesize
-from callprobe.gradium.stt import Transcript, transcribe
+from callprobe.gradium.stt import Transcript, Word, transcribe
 
 
 async def test_transcribe_sends_ulaw_and_auto_language(fake_gradium):
@@ -43,3 +43,23 @@ async def test_transcribe_surfaces_errors(fake_gradium):
     fake_gradium.transcribe = boom
     with pytest.raises(GradiumError):
         await transcribe(b"\x10" * 640, fake_gradium.config)
+
+
+def test_text_joins_japanese_characters_without_spaces():
+    # Gradium returns Japanese one character per word (seen against the live API).
+    chars = "もしもし、注文番号は四八二一三です。"
+    transcript = Transcript(tuple(Word(ch, i * 0.1) for i, ch in enumerate(chars)))
+    assert transcript.text == chars
+
+
+def test_text_removes_spaces_gradium_puts_inside_japanese_words():
+    # The exact tokens the live API returned for a Japanese read-back.
+    tokens = ["か", "し こ ま", "り ま", "し た 。", "ご", "注", "文", "四", "八", "で す 。"]
+    transcript = Transcript(tuple(Word(t, 0.0) for t in tokens))
+    assert transcript.text == "かしこまりました。ご注文四八です。"
+
+
+def test_text_keeps_spaces_between_spaced_words_and_mixed_scripts():
+    words = ("Order", "48213", "です", "OK")
+    transcript = Transcript(tuple(Word(w, 0.0) for w in words))
+    assert transcript.text == "Order 48213 です OK"
