@@ -26,6 +26,31 @@ def test_unknown_agent_lists_the_choices():
         instructions_for("pizza")
 
 
+def test_a_female_voice_speaks_of_itself_in_feminine_hindi():
+    prompt = system_prompt("Book a table.", languages.get("hi"), "female")
+    assert "You speak with a female voice" in prompt
+    assert "मैं कर सकती हूँ" in prompt
+    assert "Never use the masculine forms (मैं बता रहा हूँ" in prompt
+
+
+def test_a_male_voice_gets_the_masculine_forms():
+    prompt = system_prompt("Book a table.", languages.get("es"), "male")
+    assert "estoy seguro" in prompt.split("Never use")[0]
+    assert "Never use the feminine forms (estoy encantada" in prompt
+
+
+def test_english_gets_the_rule_without_example_phrases():
+    prompt = system_prompt("x", languages.get("en"), "female")
+    assert "You speak with a female voice" in prompt
+    assert "say it like this" not in prompt
+
+
+def test_unknown_voice_gender_adds_no_voice_rule():
+    prompt = system_prompt("x", languages.get("hi"), "")
+    assert "You speak with a" not in prompt
+    assert "Never guess it from their name or voice" in prompt  # the caller rule is always on
+
+
 def test_system_prompt_pins_the_language_and_phone_style():
     prompt = system_prompt("Book a table.", languages.get("hi"))
     assert "Your job: Book a table." in prompt

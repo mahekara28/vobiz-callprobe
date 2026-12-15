@@ -6,6 +6,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from callprobe import __version__
 from callprobe.gradium.client import GradiumConfig
+from callprobe.gradium.voices import Voice
 from callprobe.settings import Missing, Settings
 from callprobe.vobiz import VobizConfig, VobizError
 from callprobe.web.server import create_app
@@ -40,7 +41,7 @@ def client(dialed):
         return "req-1"
 
     async def voice_for(code):
-        return f"voice-{code}"
+        return Voice(f"voice-{code}", "Brittany", code, ("gender=female",))
 
     app = create_app(
         READY, dial=dial, make_call=lambda room, ws, s: FakeCall(room), voice_for=voice_for
@@ -139,7 +140,7 @@ def test_vobiz_refusal_is_shown_and_frees_the_line():
         raise VobizError("Vobiz refused the call (HTTP 402): low balance")
 
     async def voice_for(code):
-        return "v"
+        return Voice("v", "", code)
 
     client = TestClient(create_app(READY, dial=dial, voice_for=voice_for))
     response = client.post("/api/calls", json=BODY)
@@ -183,3 +184,29 @@ def test_a_dropped_tunnel_is_reported_before_dialing(dialed):
     assert response.status_code == 503
     assert "tunnel" in response.json()["detail"]
     assert dialed == []
+
+
+def test_the_call_prompt_follows_the_voice_gender():
+    rooms = []
+
+    class Capture(FakeCall):
+        def __init__(self, room):
+            super().__init__(room)
+            rooms.append(room)
+
+    async def dial(*args):
+        return "req"
+
+    async def voice_for(code):
+        return Voice("v-hi", "Brittany", code, ("gender=female",))
+
+    app = create_app(
+        READY, dial=dial, make_call=lambda room, ws, s: Capture(room), voice_for=voice_for
+    )
+    local = TestClient(app)
+    call_id = local.post("/api/calls", json=BODY).json()["id"]
+    with local.websocket_connect(f"/vobiz/media/{call_id}"):
+        pass
+    (room,) = rooms
+    assert room.voice_id == "v-hi"
+    assert "मैं कर सकती हूँ" in room.system

@@ -81,6 +81,10 @@ docs/             architecture.md, images/
 - Gradium STT words lag the audio by ~0.8 s but its `vad` estimate does not. Do not end a turn
   on `vad` alone: `LiveCall` drafts and waits `SETTLE_STEPS` (10) quiet steps before playing.
 - Gradium returns Japanese with spaces inside words; join with `close_unspaced_gaps`.
+- The agent must speak about itself in the grammatical gender of its voice (Hindi "सकती हूँ" for
+  a female voice, never "सकता हूँ"). The server reads the voice's `gender=` catalog tag and
+  `agents.system_prompt` adds strict rules and examples from `SELF_FORMS`; add a language
+  there when its self-reference is gendered. Never let the agent guess the caller's gender.
 - Gradium TTS has no language field: the voice decides the language. It joins consecutive
   `text` messages with a space, so only send whole words.
 - Gradium's free plan allows 2 concurrent TTS sessions; a call uses both (one speaking, one

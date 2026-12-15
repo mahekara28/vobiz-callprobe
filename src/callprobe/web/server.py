@@ -108,19 +108,19 @@ def create_app(
     *,
     dial: Dial = place_call,
     make_call: CallFactory = live_call,
-    voice_for: Callable[[str], Awaitable[str]] | None = None,
+    voice_for: Callable[[str], Awaitable[voices.Voice]] | None = None,
     public_check: Callable[[str], Awaitable[bool]] = is_public,
 ) -> FastAPI:
     app = FastAPI(title="vobiz-callprobe", version=__version__, docs_url=None, redoc_url=None)
     rooms: dict[str, Room] = {}
-    voice_cache: dict[str, str] = {}
+    voice_cache: dict[str, voices.Voice] = {}
 
-    async def resolve_voice(code: str) -> str:
+    async def resolve_voice(code: str) -> voices.Voice:
         if voice_for is not None:
             return await voice_for(code)
         if code not in voice_cache:
             assert settings.gradium is not None
-            voice_cache.update(await voices.resolve([code], settings.gradium))
+            voice_cache[code] = await voices.pick(code, settings.gradium)
         return voice_cache[code]
 
     @app.middleware("http")
@@ -173,11 +173,12 @@ def create_app(
                 "(Ctrl+C) and start it again with --tunnel.",
             )
         try:
-            voice_id = await resolve_voice(language.code)
+            voice = await resolve_voice(language.code)
         except GradiumError as exc:
             raise HTTPException(502, f"Gradium: {exc}") from exc
 
-        room = Room(uuid.uuid4().hex, language, voice_id, system_prompt(instructions, language))
+        system = system_prompt(instructions, language, voice.gender)
+        room = Room(uuid.uuid4().hex, language, voice.uid, system)
         rooms[room.id] = room
         room.publish({"type": "dialing", "language": language.code})
         base = settings.public_url

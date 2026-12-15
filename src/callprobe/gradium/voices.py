@@ -31,6 +31,15 @@ class Voice:
     def for_customer_service(self) -> bool:
         return any("customer" in t.lower() for t in self.tags)
 
+    @property
+    def gender(self) -> str:
+        """ "female", "male", or "" if the catalog does not say."""
+        for tag in self.tags:
+            key, _, value = tag.partition("=")
+            if key.strip().lower() == "gender" and value.strip().lower() in ("female", "male"):
+                return value.strip().lower()
+        return ""
+
 
 def _language_code(value: str) -> str:
     """Normalise catalog language labels ("hi", "hi-IN", "hi_in", "Hindi") to a Gradium code."""
@@ -124,3 +133,11 @@ async def resolve(
             "callprobe/languages.py"
         )
     return chosen
+
+
+async def pick(code: str, config: GradiumConfig, *, catalog: list[Voice] | None = None) -> Voice:
+    """The voice for a call in ``code``, with its catalog details (the agent needs its gender to
+    speak about itself correctly in gendered languages)."""
+    catalog = catalog if catalog is not None else await fetch_catalog(config)
+    uid = (await resolve([code], config, catalog=catalog))[code]
+    return next((v for v in catalog if v.uid == uid), Voice(uid, "", code))
