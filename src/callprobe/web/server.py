@@ -111,7 +111,7 @@ def create_app(
     voice_for: Callable[[str], Awaitable[str]] | None = None,
     public_check: Callable[[str], Awaitable[bool]] = is_public,
 ) -> FastAPI:
-    app = FastAPI(title="callprobe", version=__version__, docs_url=None, redoc_url=None)
+    app = FastAPI(title="vobiz-callprobe", version=__version__, docs_url=None, redoc_url=None)
     rooms: dict[str, Room] = {}
     voice_cache: dict[str, str] = {}
 

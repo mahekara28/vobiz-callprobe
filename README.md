@@ -1,6 +1,6 @@
 <div align="center">
 
-# callprobe
+# vobiz-callprobe
 
 **Get a phone call from an AI agent, in your language.**
 
@@ -13,7 +13,7 @@ and Gemini (free) or Claude as its brain, and the page shows how fast it answere
 ![Languages](https://img.shields.io/badge/languages-15-E83C00)
 ![License](https://img.shields.io/badge/license-MIT-17130F)
 
-<img src="docs/images/live-call.png" alt="A live call in Hindi: the transcript, and the time each reply took" width="560">
+<img src="docs/images/live-call.png" alt="vobiz-callprobe: a live call in Hindi: the transcript, and the time each reply took" width="560">
 
 </div>
 
@@ -21,7 +21,7 @@ and Gemini (free) or Claude as its brain, and the page shows how fast it answere
 
 A voice agent that sounds great in an English demo can fall apart on a real phone line in Hindi
 or Arabic: it answers too slowly, mangles a number, or talks over the caller. The only way to
-know is to call it. callprobe makes that a 30-second job: one form, one button, a real call, and
+know is to call it. vobiz-callprobe makes that a 30-second job: one form, one button, a real call, and
 the timing of every reply broken into **hearing**, **thinking** and **speaking**, so you can see
 where the seconds go.
 

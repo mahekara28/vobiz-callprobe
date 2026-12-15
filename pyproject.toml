@@ -3,7 +3,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [project]
-name = "callprobe"
+name = "vobiz-callprobe"
 version = "0.2.0"
 description = "Get a phone call from an AI voice agent in any of Gradium's 15 languages, over Vobiz."
 readme = "README.md"
@@ -43,6 +43,7 @@ dev = [
 ]
 
 [project.scripts]
+vobiz-callprobe = "callprobe.cli:main"
 callprobe = "callprobe.cli:main"
 
 [project.urls]

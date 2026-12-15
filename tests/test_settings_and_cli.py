@@ -114,7 +114,7 @@ def test_cli_reports_a_tunnel_failure(monkeypatch, capsys):
 def test_cli_version(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--version"])
-    assert capsys.readouterr().out.startswith("callprobe ")
+    assert capsys.readouterr().out.startswith("vobiz-callprobe ")
 
 
 def doh(status, answers):

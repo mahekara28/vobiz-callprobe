@@ -5,7 +5,7 @@
 
 ## What this project is
 
-callprobe is a one-page app that rings your phone through **Vobiz** and puts an AI voice agent
+vobiz-callprobe (package and command `callprobe`) is a one-page app that rings your phone through **Vobiz** and puts an AI voice agent
 on the line in one of **Gradium**'s 15 languages. Gradium is the agent's ears (live STT with an
 end-of-turn signal) and voice (streaming TTS); **Gemini** (free tier) or **Claude** writes each
 reply. The page shows the
