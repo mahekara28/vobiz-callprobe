@@ -47,8 +47,8 @@ vobiz-callprobe = "callprobe.cli:main"
 callprobe = "callprobe.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/mahekara28/callprobe"
-Issues = "https://github.com/mahekara28/callprobe/issues"
+Homepage = "https://github.com/mahekara28/vobiz-callprobe"
+Issues = "https://github.com/mahekara28/vobiz-callprobe/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/callprobe"]

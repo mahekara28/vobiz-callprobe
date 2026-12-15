@@ -7,8 +7,8 @@ from real calls.
 ## Set up
 
 ```bash
-git clone https://github.com/mahekara28/callprobe.git
-cd callprobe
+git clone https://github.com/mahekara28/vobiz-callprobe.git
+cd vobiz-callprobe
 make install    # .venv, editable install with dev tools, pre-commit hooks
 make check      # lint, strict types and tests: the same as CI
 ```
