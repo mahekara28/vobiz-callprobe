@@ -6,7 +6,7 @@
 
 Type your number, pick one of the 15 languages [Gradium](https://gradium.ai) speaks, pick a job.
 Your phone rings through [Vobiz](https://vobiz.ai). The agent talks to you with a Gradium voice
-and Claude as its brain, and the page shows how fast it answered every turn.
+and Gemini (free) or Claude as its brain, and the page shows how fast it answered every turn.
 
 [![CI](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-E83C00)
@@ -27,7 +27,7 @@ where the seconds go.
 
 ## Run it
 
-You need Python 3.10+, three accounts (Gradium, Anthropic, Vobiz) and
+You need Python 3.10+, accounts at Gradium, Vobiz and Google AI Studio (or Anthropic), and
 [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
 for a free tunnel.
 
@@ -42,11 +42,15 @@ brew install cloudflared     # or see Cloudflare's downloads page
 | Setting | Where to get it |
 |---|---|
 | `GRADIUM_API_KEY` | [gradium.ai](https://gradium.ai) → API keys |
-| `ANTHROPIC_API_KEY` | run `ant auth login` once instead, or create a key in the Claude Console |
+| `GEMINI_API_KEY` (free) | [aistudio.google.com](https://aistudio.google.com) → Get API key |
+| or `ANTHROPIC_API_KEY` | run `ant auth login` once instead, or create a key in the Claude Console |
 | `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN` | Vobiz console → **Voice → Voice Applications → Overview** |
 | `VOBIZ_FROM_NUMBER` | Vobiz console → **Phone Numbers**: a number you bought, with its country code |
 
 If anything is missing, the page lists it instead of the form.
+
+Everything but the phone call can be free: Gradium and Gemini both have free tiers, and the
+tunnel is free. A new Vobiz account comes with ₹25 of credit and a shared trial number.
 
 ### Setting up Vobiz, step by step
 
@@ -161,8 +165,9 @@ Each agent reply on the page carries its total time and three parts:
 | **speak** | Claude's first words | first audio sent to Vobiz | Gradium TTS start-up (a socket is kept open) |
 
 The bar under the transcript averages them over the call. The greeting shows the time from
-pick-up to the agent's first words. callprobe uses `claude-opus-5-5` at low effort; set
-`CALLPROBE_MODEL` to try another model and compare the **think** column.
+pick-up to the agent's first words. With Gemini, callprobe uses `gemini-2.5-flash` with
+thinking off (`GEMINI_MODEL` overrides); with Claude, `claude-opus-5-5` at low effort
+(`CALLPROBE_MODEL` overrides). Switch brains and compare the **think** column.
 
 ## Safety and cost
 
@@ -170,7 +175,7 @@ pick-up to the agent's first words. callprobe uses `claude-opus-5-5` at low effo
   calls. Requests that come through the tunnel can reach only Vobiz's three callback URLs, each
   behind a random 128-bit call id; the page and its API answer only on `127.0.0.1`.
 - One call at a time, and every call ends after 5 minutes.
-- Each call costs Vobiz minutes, Gradium characters and Claude tokens. A call holds two Gradium
+- Each call costs Vobiz minutes and, beyond their free tiers, Gradium characters and model tokens. A call holds two Gradium
   TTS sessions (one speaking, one kept ready), which is the free plan's limit.
 - Keys stay in `.env` (git-ignored) and are never sent to the page or written to logs.
 
@@ -180,7 +185,8 @@ pick-up to the agent's first words. callprobe uses `claude-opus-5-5` at low effo
 src/callprobe/
   vobiz.py        place a call; the <Stream> answer document
   call.py         one live call: turn taking, barge-in, timing
-  brain.py        Claude, streamed, with server-side fallbacks
+  brain.py        the Brain protocol, Claude (streamed, server-side fallbacks), picking one
+  gemini.py       Gemini over its REST streaming API (the free brain)
   agents.py       the three ready-made jobs and the phone-call system prompt
   gradium/        live STT (Listener) and streaming TTS (SpeechPool), voice catalog
   languages.py    the 15 languages and their default voices

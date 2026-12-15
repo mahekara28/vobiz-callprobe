@@ -5,6 +5,7 @@ from callprobe.settings import Settings, load_dotenv, public_base
 
 ENV = (
     "GRADIUM_API_KEY",
+    "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "VOBIZ_AUTH_ID",
@@ -27,7 +28,7 @@ def test_nothing_set_lists_every_missing_piece(clean_env):
     assert not settings.ready
     assert [m.name for m in settings.problems] == [
         "GRADIUM_API_KEY",
-        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY or ANTHROPIC_API_KEY",
         "VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN",
         "VOBIZ_FROM_NUMBER",
         "PUBLIC_URL",
@@ -45,6 +46,7 @@ def test_everything_set_is_ready(clean_env):
         clean_env.setenv(name, value)
     settings = Settings.from_env(public_url="abc.trycloudflare.com/")
     assert settings.ready
+    assert settings.brain == "claude"
     assert settings.public_url == "https://abc.trycloudflare.com"
     assert settings.vobiz is not None and settings.vobiz.from_number == "+918000000000"
 
@@ -59,7 +61,15 @@ def test_a_bad_from_number_is_reported(clean_env):
 
 def test_ant_profile_counts_as_claude_credentials(clean_env, tmp_path):
     (tmp_path / "anthropic").mkdir()
-    assert "ANTHROPIC_API_KEY" not in [m.name for m in Settings.from_env().problems]
+    assert Settings.from_env().brain == "claude"
+
+
+def test_a_gemini_key_picks_the_free_brain_even_with_claude(clean_env, tmp_path):
+    (tmp_path / "anthropic").mkdir()
+    clean_env.setenv("GEMINI_API_KEY", "g-key")
+    settings = Settings.from_env()
+    assert settings.brain == "gemini"
+    assert not any("GEMINI" in m.name for m in settings.problems)
 
 
 def test_dotenv_does_not_override_the_environment(clean_env, tmp_path):

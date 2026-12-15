@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from callprobe.brain import has_credentials
+from callprobe import brain
 from callprobe.gradium.client import GradiumConfig, GradiumError
 from callprobe.vobiz import VobizConfig, VobizError
 
@@ -47,7 +47,7 @@ def public_base(url: str) -> str:
 class Settings:
     gradium: GradiumConfig | None = None
     vobiz: VobizConfig | None = None
-    claude: bool = False
+    brain: str = ""  # "gemini" or "claude"
     public_url: str = ""
     problems: tuple[Missing, ...] = field(default_factory=tuple)
 
@@ -61,12 +61,13 @@ class Settings:
             problems.append(
                 Missing("GRADIUM_API_KEY", "Create a key at gradium.ai and add it to .env.")
             )
-        claude = has_credentials()
-        if not claude:
+        kind = brain.choose()
+        if not kind:
             problems.append(
                 Missing(
-                    "ANTHROPIC_API_KEY",
-                    "Run ant auth login once, or add ANTHROPIC_API_KEY to .env.",
+                    "GEMINI_API_KEY or ANTHROPIC_API_KEY",
+                    "Free: create a Gemini key at aistudio.google.com. Or use Claude: run "
+                    "ant auth login, or add ANTHROPIC_API_KEY.",
                 )
             )
         vobiz: VobizConfig | None = None
@@ -98,7 +99,7 @@ class Settings:
                     "Start with callprobe --tunnel so Vobiz can reach this computer.",
                 )
             )
-        return cls(gradium, vobiz, claude, base, tuple(problems))
+        return cls(gradium, vobiz, kind, base, tuple(problems))
 
     @property
     def ready(self) -> bool:

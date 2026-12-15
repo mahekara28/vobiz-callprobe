@@ -7,7 +7,8 @@
 
 callprobe is a one-page app that rings your phone through **Vobiz** and puts an AI voice agent
 on the line in one of **Gradium**'s 15 languages. Gradium is the agent's ears (live STT with an
-end-of-turn signal) and voice (streaming TTS); **Claude** writes each reply. The page shows the
+end-of-turn signal) and voice (streaming TTS); **Gemini** (free tier) or **Claude** writes each
+reply. The page shows the
 live transcript and how long each reply took, split into hear, think and speak.
 
 ## Commands
@@ -27,7 +28,8 @@ Run `make check` before every commit. CI runs the same on Python 3.10 to 3.13.
 src/callprobe/
   vobiz.py        Vobiz Call API and the <Stream> answer document
   call.py         LiveCall: one call's turn taking, barge-in and timing
-  brain.py        Claude via the anthropic SDK, streamed, server-side fallbacks
+  brain.py        Brain protocol; Claude via the anthropic SDK; choose()/make() pick a brain
+  gemini.py       Gemini via its REST streaming API (httpx), used when GEMINI_API_KEY is set
   agents.py       the ready-made jobs and the phone-call system prompt
   gradium/        client.py (session), stt.py (Listener), tts.py (SpeechStream, SpeechPool), voices.py
   languages.py    the 15 Gradium languages and default voices
@@ -56,7 +58,7 @@ docs/             architecture.md, images/
 
 ## Secrets and safety
 
-- `GRADIUM_API_KEY`, `ANTHROPIC_API_KEY` (or an `ant auth login` profile), `VOBIZ_AUTH_ID`,
+- `GRADIUM_API_KEY`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` (or an `ant auth login` profile), `VOBIZ_AUTH_ID`,
   `VOBIZ_AUTH_TOKEN`, `VOBIZ_FROM_NUMBER`. Read from the environment or `.env`; never log them,
   never send them to the page, never commit `.env`.
 - The tunnel exposes the server. Only `/vobiz/*` may answer proxied requests (`local_only`

@@ -1,6 +1,9 @@
-"""The agent's brain: Claude writes each reply, streamed word by word into Gradium's voice.
+"""The agent's brain: a model writes each reply, streamed word by word into Gradium's voice.
 
-Uses the official ``anthropic`` SDK. Credentials come from ``ANTHROPIC_API_KEY`` or a profile
+Two brains fit the ``Brain`` protocol: Gemini (``gemini.py``, free tier, used when
+``GEMINI_API_KEY`` is set) and Claude (below). ``choose`` picks one from the environment.
+
+Claude uses the official ``anthropic`` SDK. Credentials come from ``ANTHROPIC_API_KEY`` or a profile
 from ``ant auth login``. The model is ``claude-opus-5-5`` unless ``CALLPROBE_MODEL`` names
 another; effort is ``low`` because a phone reply is short and every millisecond is heard.
 Server-side fallbacks are on, so a declined request is retried on a fallback model instead of
@@ -22,7 +25,7 @@ Message = dict[str, str]  # {"role": "user" | "assistant", "content": text}
 
 
 class BrainError(RuntimeError):
-    """Claude could not produce a reply."""
+    """The model could not produce a reply."""
 
 
 class Brain(Protocol):
@@ -37,6 +40,22 @@ def has_credentials() -> bool:
         return True
     config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.isdir(os.path.join(config_home, "anthropic"))
+
+
+def choose() -> str:
+    """``"gemini"`` if a Gemini key is set (the free option), else ``"claude"`` if Claude
+    credentials are found, else ``""``."""
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        return "gemini"
+    return "claude" if has_credentials() else ""
+
+
+def make(kind: str, system: str) -> Brain:
+    if kind == "gemini":
+        from callprobe.gemini import GeminiBrain
+
+        return GeminiBrain(system)
+    return ClaudeBrain(system)
 
 
 class ClaudeBrain:

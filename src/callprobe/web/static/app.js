@@ -59,6 +59,7 @@ function pickAgent(id) {
 async function load() {
   const setup = await (await fetch("/api/setup")).json();
   state.custom = setup.custom;
+  if (setup.brain) $("stack").textContent = `Vobiz · Gradium · ${setup.brain === "gemini" ? "Gemini" : "Claude"}`;
   const select = $("language");
   for (const l of setup.languages) {
     const o = document.createElement("option");
