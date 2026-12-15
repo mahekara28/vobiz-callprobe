@@ -120,11 +120,16 @@ class FakeBrain:
 
 
 class Harness:
-    def __init__(self, brain, voice=None):
+    def __init__(self, brain, voice=None, settle_steps=0):
         self.vobiz, self.ears, self.voice = FakeVobiz(), FakeEars(), voice or FakeVoice()
         self.brain, self.emitted = brain, []
         self.call = LiveCall(
-            self.vobiz, ears=self.ears, voice=self.voice, brain=brain, emit=self.emitted.append
+            self.vobiz,
+            ears=self.ears,
+            voice=self.voice,
+            brain=brain,
+            emit=self.emitted.append,
+            settle_steps=settle_steps,
         )
 
     def of(self, kind):
@@ -297,3 +302,66 @@ async def test_end_of_turn_threshold(probability):
     assert h.of("caller") == []
     h.vobiz.hang_up()
     await asyncio.wait_for(task, 2)
+
+
+async def test_late_words_drop_the_draft_quietly():
+    # Seen on the live API: the "stopped" estimate passed 0.9 after "two people", and
+    # "tomorrow at eight" was transcribed 0.2 to 0.8 s later.
+    h = Harness(FakeBrain("Hi.", "draft one", "draft two", "Sure, eight it is."), settle_steps=3)
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.vobiz.push(event="playedStream", name="turn-1")
+    played_before = len(h.vobiz.events("playAudio"))
+
+    h.ears.say(Heard("a table for two people", 0.5), HeardEnd(1.5), Pause(0.99))
+    await h.until(lambda: len(h.brain.seen) == 2)  # Claude starts on a draft right away
+    h.ears.say(Heard("tomorrow", 1.6), Pause(0.99))  # still the same turn
+    await h.until(lambda: len(h.brain.seen) == 3)
+    h.ears.say(Heard("at eight.", 1.9), HeardEnd(2.4), Pause(0.99), Pause(0.99))
+    await asyncio.sleep(0.05)
+    assert h.of("caller") == []  # not settled yet: two quiet steps of three
+    assert len(h.vobiz.events("playAudio")) == played_before  # drafts never play
+    h.ears.say(Pause(0.99))
+    await h.until(lambda: len(h.of("agent")) == 2)
+
+    assert h.of("caller") == [
+        {"type": "caller", "text": "a table for two people tomorrow at eight."}
+    ]
+    assert h.brain.seen[-1][-1] == {
+        "role": "user",
+        "content": "a table for two people tomorrow at eight.",
+    }
+    assert len(h.brain.seen) == 4  # greeting, then a draft after each late word
+    assert h.of("agent")[1]["text"] == "Sure, eight it is."  # only the settled draft is heard
+    assert h.of("agent")[1]["interrupted"] is False
+    assert h.vobiz.events("clearAudio") == []
+    assert [m["role"] for m in h.call.messages] == ["user", "assistant", "user", "assistant"]
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_a_settled_turn_with_quiet_steps_already_counted_commits_at_once():
+    h = Harness(FakeBrain("Hi.", "Yes."), settle_steps=3)
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.vobiz.push(event="playedStream", name="turn-1")
+    # three unsure steps, then a sure one: the words are long settled
+    h.ears.say(Heard("hello", 0.1), Pause(0.3), Pause(0.4), Pause(0.5), Pause(0.99))
+    await h.until(lambda: len(h.of("agent")) == 2)
+    assert h.of("caller") == [{"type": "caller", "text": "hello"}]
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_hanging_up_mid_reply_still_reports_the_turn():
+    h = Harness(FakeBrain("One two three four five six seven eight."), voice=FakeVoice(word_s=0.03))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.vobiz.events("playAudio")) >= 2)
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+    (turn,) = h.of("agent")
+    assert turn["text"] == "One two three four five six seven eight."
+    assert turn["interrupted"] is False  # the call ended; nobody talked over the agent
