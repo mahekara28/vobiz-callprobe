@@ -1,1 +1,1 @@
-"""The callprobe web dashboard (``pip install 'callprobe[web]'``, then ``callprobe ui``)."""
+"""The callprobe page: pick a language and a job, press "Call me", watch the call live."""

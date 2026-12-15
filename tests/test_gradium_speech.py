@@ -1,7 +1,7 @@
 import asyncio
 
 from callprobe.gradium.tts import SpeechPool, SpeechStream
-from tests.fakes.sound import speech_for
+from tests.fakes.gradium import speech_for
 
 VOICE = "voice-1"
 

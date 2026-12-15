@@ -137,21 +137,3 @@ class Session:
     @property
     def is_open(self) -> bool:
         return self._ws is not None and self._ws.state is State.OPEN
-
-    async def messages(self) -> AsyncIterator[dict[str, Any]]:
-        """Yield server messages until ``end_of_stream``, within the configured timeout."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.config.timeout_s
-        while True:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                raise GradiumError(f"Gradium did not finish within {self.config.timeout_s:.0f} s")
-            try:
-                msg = await asyncio.wait_for(self._recv(), remaining)
-            except asyncio.TimeoutError:
-                raise GradiumError(
-                    f"Gradium did not finish within {self.config.timeout_s:.0f} s"
-                ) from None
-            if msg.get("type") == "end_of_stream":
-                return
-            yield msg

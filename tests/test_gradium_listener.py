@@ -48,6 +48,7 @@ async def test_listener_sends_the_language_and_mulaw_setup(fake_gradium):
         await listener.send(b"\xff" * CHUNK_BYTES)
     await asyncio.sleep(0.05)
     (request,) = fake_gradium.stt_requests
+    assert request["type"] == "setup"
     assert request["input_format"] == "ulaw_8000"
     assert request["json_config"] == {"language": "ja"}
 

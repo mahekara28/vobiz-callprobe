@@ -1,236 +1,257 @@
-"""callprobe's web dashboard: a small FastAPI app over the same runner the CLI uses.
+"""callprobe's server: the page, the "call me" API, and the three URLs Vobiz calls back.
 
-Routes
-    GET  /                          the dashboard (static, no build step)
-    GET  /api/meta                  languages, scenarios, and what this server can run
-    GET  /api/runs                  past runs in the results folder, newest first
-    GET  /api/runs/{id}             one run's results.json
-    GET  /api/runs/{id}/audio/{p}   a call's audio, transcoded to PCM WAV for any browser
-    POST /api/runs                  start a run (demo agent, or a real agent with Gradium)
-    WS   /api/events                live runner events for the run in progress
+Routes for the page (local only)
+    GET   /                         the page (plain HTML, CSS and JS; no build step)
+    GET   /api/setup                languages, agents, and what is still missing to make calls
+    POST  /api/calls                ring a phone: {to, language, agent, instructions}
+    GET   /api/calls/{id}/events    the call as it happens (server-sent events)
 
-Only one run executes at a time: calls are real-time and share Gradium's concurrency limit.
-The server binds to 127.0.0.1 by default; it holds API keys from the environment and is not
-meant to be exposed to the internet.
+Routes for Vobiz (public, through the tunnel)
+    POST  /vobiz/answer/{id}        the phone was picked up: reply with a <Stream> document
+    WS    /vobiz/media/{id}         the call's audio, both ways
+    POST  /vobiz/hangup/{id}        the call ended, with Vobiz's hangup cause
+
+The tunnel makes this server reachable from the internet, and the page can place billed calls.
+So any request that arrived through a proxy (it carries ``cf-ray`` or ``x-forwarded-for``) may
+reach only ``/vobiz/*``. The call id in those URLs is a random 128-bit token.
 """
 
 from __future__ import annotations
 
 import asyncio
-import io
-import os
-from contextlib import suppress
+import json
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from importlib import resources
-from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+from urllib.parse import parse_qsl
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from callprobe import __version__, audio, languages, results, scenarios
-from callprobe.checks import CHECK_NAMES, AnthropicJudge, Thresholds
-from callprobe.demo.run import DEMO_LANGUAGES, demo_config, run_demo
-from callprobe.gradium import GradiumConfig, GradiumError
-from callprobe.runner import Event, GradiumSpeech, RunConfig, Runner, new_run_id
+from callprobe import __version__, languages
+from callprobe.agents import AGENTS, CUSTOM, AgentError, instructions_for, system_prompt
+from callprobe.brain import ClaudeBrain
+from callprobe.call import LiveCall
+from callprobe.gradium import voices
+from callprobe.gradium.client import GradiumError
+from callprobe.gradium.stt import Listener
+from callprobe.gradium.tts import SpeechPool
+from callprobe.settings import Settings
+from callprobe.vobiz import VobizConfig, VobizError, normalize_number, place_call, stream_document
 
-STATIC = resources.files("callprobe") / "web" / "static"
+PROXY_HEADERS = ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "forwarded")
+KEEPALIVE_S = 15.0
+
+Dial = Callable[[VobizConfig, str, str, str], Awaitable[str]]
 
 
-class StartRun(BaseModel):
-    mode: str = Field(pattern="^(demo|live)$")
-    languages: list[str] = Field(min_length=1)
-    scenarios: list[str] = Field(default_factory=list)
-    target: str | None = None
-    concurrency: int = Field(default=0, ge=0, le=10)
+class Runnable(Protocol):
+    async def run(self) -> None: ...
 
 
 @dataclass
-class RunManager:
-    """Runs one job at a time and fans its events out to every connected browser."""
+class Room:
+    """One call: what was asked for, and everything that has happened on it so far."""
 
-    out_dir: Path
-    task: asyncio.Task[Any] | None = None
-    run_id: str | None = None
-    history: list[Event] = field(default_factory=list)  # events of the current run
-    listeners: set[asyncio.Queue[Event]] = field(default_factory=set)
+    id: str
+    language: languages.Language
+    voice_id: str
+    system: str
+    events: list[dict[str, Any]] = field(default_factory=list)
+    listeners: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
+    streamed: bool = False
+    ended: bool = False
 
-    @property
-    def busy(self) -> bool:
-        return self.task is not None and not self.task.done()
+    def publish(self, event: dict[str, Any]) -> None:
+        if self.ended:
+            return
+        self.events.append(event)
+        for q in self.listeners:
+            q.put_nowait(event)
 
-    def publish(self, event: Event) -> None:
-        event = {**event, "run_id": self.run_id}
-        self.history.append(event)
-        for queue in list(self.listeners):
-            queue.put_nowait(event)
-
-    def start(self, run_id: str, job: Any) -> None:
-        self.run_id = run_id
-        self.history = []
-        self.task = asyncio.create_task(self._guard(job))
-
-    async def _guard(self, job: Any) -> None:
-        try:
-            await job
-        except Exception as exc:  # surface the failure to the browser instead of losing it
-            self.publish({"type": "run_failed", "error": f"{type(exc).__name__}: {exc}"})
+    def end(self, cause: str, duration_s: int | None = None) -> None:
+        self.publish({"type": "ended", "cause": cause, "duration_s": duration_s})
+        self.ended = True
 
 
-def _run_dir(out_dir: Path, run_id: str) -> Path:
-    if not run_id.replace("-", "").isalnum():
-        raise HTTPException(404, "no such run")
-    path = out_dir / run_id
-    if not (path / "results.json").is_file():
-        raise HTTPException(404, "no such run")
-    return path
+class CallRequest(BaseModel):
+    to: str
+    language: str
+    agent: str
+    instructions: str = ""
 
 
-def _pcm_wav(ulaw: bytes) -> bytes:
-    """mu-law to 16-bit PCM WAV: every browser plays PCM, not all play G.711."""
-    import struct
-
-    pcm = audio.ulaw_to_pcm16(ulaw).tobytes()
-    fmt = struct.pack("<HHIIHH", 1, 1, audio.SAMPLE_RATE, audio.SAMPLE_RATE * 2, 2, 16)
-    buf = io.BytesIO()
-    buf.write(b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE")
-    buf.write(b"fmt " + struct.pack("<I", len(fmt)) + fmt)
-    buf.write(b"data" + struct.pack("<I", len(pcm)) + pcm)
-    return buf.getvalue()
+CallFactory = Callable[[Room, WebSocket, Settings], Runnable]
 
 
-def create_app(out_dir: Path = Path("callprobe-results")) -> FastAPI:
-    app = FastAPI(title="callprobe", version=__version__, docs_url="/api/docs")
-    manager = RunManager(out_dir)
-    app.state.manager = manager
+def live_call(room: Room, websocket: WebSocket, settings: Settings) -> Runnable:
+    assert settings.gradium is not None
+    return LiveCall(
+        websocket,
+        ears=Listener(settings.gradium, room.language.code),
+        voice=SpeechPool(settings.gradium, room.voice_id),
+        brain=ClaudeBrain(room.system),
+        emit=room.publish,
+    )
 
-    @app.get("/api/meta")
-    def meta() -> dict[str, Any]:
-        builtin = scenarios.builtin()
+
+def _sse(event: dict[str, Any]) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+def create_app(
+    settings: Settings,
+    *,
+    dial: Dial = place_call,
+    make_call: CallFactory = live_call,
+    voice_for: Callable[[str], Awaitable[str]] | None = None,
+) -> FastAPI:
+    app = FastAPI(title="callprobe", version=__version__, docs_url=None, redoc_url=None)
+    rooms: dict[str, Room] = {}
+    voice_cache: dict[str, str] = {}
+
+    async def resolve_voice(code: str) -> str:
+        if voice_for is not None:
+            return await voice_for(code)
+        if code not in voice_cache:
+            assert settings.gradium is not None
+            voice_cache.update(await voices.resolve([code], settings.gradium))
+        return voice_cache[code]
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next: Any) -> Any:
+        proxied = any(h in request.headers for h in PROXY_HEADERS)
+        if proxied and not request.url.path.startswith("/vobiz/"):
+            return JSONResponse({"detail": "not found"}, status_code=404)
+        return await call_next(request)
+
+    static = resources.files("callprobe.web") / "static"
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> str:
+        return (static / "index.html").read_text(encoding="utf-8").replace("__V__", __version__)
+
+    app.mount("/static", StaticFiles(directory=str(static)), name="static")
+
+    @app.get("/api/setup")
+    def setup() -> dict[str, Any]:
         return {
-            "version": __version__,
-            "checks": list(CHECK_NAMES),
-            "thresholds": Thresholds().__dict__,
-            "demo_languages": DEMO_LANGUAGES,
-            "live_available": bool(os.environ.get("GRADIUM_API_KEY")),
-            "judge_available": AnthropicJudge.from_env() is not None,
+            "ready": settings.ready,
+            "missing": [{"name": m.name, "how": m.how} for m in settings.problems],
             "languages": [
-                {"code": lang.code, "name": lang.name, "native": lang.native, "script": lang.script}
+                {"code": lang.code, "name": lang.name, "native": lang.native}
                 for lang in languages.LANGUAGES.values()
             ],
-            "scenarios": [
-                {
-                    "id": s.id,
-                    "title": s.title,
-                    "description": s.description,
-                    "languages": list(s.locales),
-                    "reviewed": [c for c, loc in s.locales.items() if loc.reviewed],
-                    "barge_in": s.tests_barge_in,
-                    "readback": list(s.expect_digits),
-                }
-                for s in builtin
-            ],
-            "busy": manager.busy,
-            "active_run": manager.run_id if manager.busy else None,
+            "agents": [{"id": a.id, "title": a.title, "blurb": a.blurb} for a in AGENTS],
+            "custom": CUSTOM,
+            "version": __version__,
         }
 
-    @app.get("/api/runs")
-    def list_runs() -> list[dict[str, Any]]:
-        runs = []
-        if out_dir.is_dir():
-            for path in sorted(out_dir.glob("*/results.json"), reverse=True):
-                try:
-                    run = results.load(path)
-                except (ValueError, KeyError, OSError):
-                    continue
-                runs.append(
-                    {
-                        "id": run.id,
-                        "started_at": run.started_at,
-                        "finished_at": run.finished_at,
-                        "target": run.target,
-                        "demo": run.demo,
-                        "calls": len(run.cases),
-                        "summary": run.summary(),
-                        "languages": run.languages,
-                    }
-                )
-        return runs
-
-    @app.get("/api/runs/{run_id}")
-    def get_run(run_id: str) -> JSONResponse:
-        run = results.load(_run_dir(out_dir, run_id))
-        return JSONResponse(results.to_dict(run))
-
-    @app.get("/api/runs/{run_id}/audio/{rel:path}")
-    def get_audio(run_id: str, rel: str) -> Response:
-        root = _run_dir(out_dir, run_id).resolve()
-        path = (root / rel).resolve()
-        if root not in path.parents or path.suffix != ".wav" or not path.is_file():
-            raise HTTPException(404, "no such audio")
-        return Response(_pcm_wav(audio.read_wav(path)), media_type="audio/wav")
-
-    @app.post("/api/runs", status_code=202)
-    async def start_run(body: StartRun) -> dict[str, str]:
-        if manager.busy:
-            raise HTTPException(409, "a run is already in progress")
+    @app.post("/api/calls")
+    async def start_call(body: CallRequest) -> dict[str, str]:
+        if not settings.ready or settings.vobiz is None:
+            names = ", ".join(m.name for m in settings.problems)
+            raise HTTPException(503, f"finish setup first: {names}")
+        if any(not room.ended for room in rooms.values()):
+            raise HTTPException(409, "a call is already in progress; hang up first")
         try:
-            codes = [languages.get(c).code for c in body.languages]
-            chosen = scenarios.select(scenarios.builtin(), body.scenarios or None)
-        except (languages.UnknownLanguageError, scenarios.ScenarioError) as exc:
-            raise HTTPException(422, str(exc)) from None
-        run_id = new_run_id()
-        if body.mode == "demo":
-            bad = [c for c in codes if c not in DEMO_LANGUAGES]
-            if bad:
-                raise HTTPException(422, f"the demo agent speaks {', '.join(DEMO_LANGUAGES)}")
-            config = demo_config(out_dir, codes, [s.id for s in chosen], body.concurrency or 5)
-            manager.start(run_id, run_demo(config, manager.publish, run_id))
-            return {"run_id": run_id}
-        if not body.target:
-            raise HTTPException(422, "a live run needs the agent's answer URL or media socket")
+            to = normalize_number(body.to)
+            language = languages.get(body.language)
+            instructions = instructions_for(body.agent, body.instructions)
+        except (VobizError, AgentError, languages.UnknownLanguageError) as exc:
+            raise HTTPException(400, str(exc)) from exc
         try:
-            speech = GradiumSpeech(GradiumConfig.from_env())
+            voice_id = await resolve_voice(language.code)
         except GradiumError as exc:
-            raise HTTPException(422, str(exc)) from None
-        config = RunConfig(
-            target=body.target,
-            scenarios=chosen,
-            languages=codes,
-            out_dir=out_dir,
-            concurrency=body.concurrency or 1,
-        )
-        runner = Runner(config, speech, AnthropicJudge.from_env(), manager.publish, run_id)
-        manager.start(run_id, runner.execute())
-        return {"run_id": run_id}
+            raise HTTPException(502, f"Gradium: {exc}") from exc
 
-    @app.websocket("/api/events")
-    async def events(ws: WebSocket) -> None:
-        await ws.accept()
-        queue: asyncio.Queue[Event] = asyncio.Queue()
-        for event in manager.history if manager.busy else []:
-            queue.put_nowait(event)  # a browser that joins mid-run catches up
-        manager.listeners.add(queue)
+        room = Room(uuid.uuid4().hex, language, voice_id, system_prompt(instructions, language))
+        rooms[room.id] = room
+        room.publish({"type": "dialing", "language": language.code})
+        base = settings.public_url
         try:
-            while True:
-                await ws.send_json(await queue.get())
-        except (WebSocketDisconnect, RuntimeError):
-            pass
+            await dial(
+                settings.vobiz,
+                to,
+                f"{base}/vobiz/answer/{room.id}",
+                f"{base}/vobiz/hangup/{room.id}",
+            )
+        except VobizError as exc:
+            room.end("failed")
+            raise HTTPException(502, str(exc)) from exc
+        return {"id": room.id}
+
+    @app.get("/api/calls/{call_id}/events")
+    async def call_events(call_id: str) -> StreamingResponse:
+        room = rooms.get(call_id)
+        if room is None:
+            raise HTTPException(404, "no such call")
+
+        async def stream() -> AsyncIterator[str]:
+            q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            backlog = list(room.events)
+            room.listeners.add(q)
+            try:
+                for event in backlog:
+                    yield _sse(event)
+                if room.ended:
+                    return
+                while True:
+                    try:
+                        event = await asyncio.wait_for(q.get(), KEEPALIVE_S)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    yield _sse(event)
+                    if event["type"] == "ended":
+                        return
+            finally:
+                room.listeners.discard(q)
+
+        return StreamingResponse(
+            stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+        )
+
+    # ---- Vobiz callbacks ---------------------------------------------------------------------
+
+    @app.api_route("/vobiz/answer/{call_id}", methods=["GET", "POST"])
+    def answer(call_id: str) -> Response:
+        room = rooms.get(call_id)
+        if room is None or room.ended:
+            xml = '<?xml version="1.0" encoding="UTF-8"?>\n<Response><Hangup/></Response>\n'
+            return Response(xml, media_type="text/xml")
+        ws_base = settings.public_url.replace("https://", "wss://", 1).replace(
+            "http://", "ws://", 1
+        )
+        return Response(stream_document(f"{ws_base}/vobiz/media/{room.id}"), media_type="text/xml")
+
+    @app.websocket("/vobiz/media/{call_id}")
+    async def media(websocket: WebSocket, call_id: str) -> None:
+        room = rooms.get(call_id)
+        if room is None or room.ended or room.streamed:
+            await websocket.close(code=1008)
+            return
+        room.streamed = True
+        await websocket.accept()
+        try:
+            await make_call(room, websocket, settings).run()
         finally:
-            manager.listeners.discard(queue)
-            with suppress(RuntimeError):
-                await ws.close()
+            if not room.ended:
+                room.end("completed")
 
-    if STATIC.joinpath("index.html").is_file():  # the API also works without the dashboard
+    @app.post("/vobiz/hangup/{call_id}")
+    async def hangup(call_id: str, request: Request) -> Response:
+        room = rooms.get(call_id)
+        if room is not None and not room.ended:
+            form = dict(parse_qsl((await request.body()).decode()))
+            duration = form.get("Duration", "")
+            room.end(
+                form.get("HangupCause", "completed"), int(duration) if duration.isdigit() else None
+            )
+        return Response(status_code=204)
 
-        @app.get("/", include_in_schema=False)
-        def index() -> HTMLResponse:
-            # stamp the version into asset URLs so a browser never mixes old CSS with new JS
-            page = STATIC.joinpath("index.html").read_text(encoding="utf-8")
-            return HTMLResponse(page.replace("__VERSION__", __version__))
-
-        with resources.as_file(STATIC) as static_path:
-            app.mount("/static", StaticFiles(directory=static_path), name="static")
     return app

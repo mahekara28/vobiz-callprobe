@@ -1,0 +1,106 @@
+import pytest
+
+from callprobe import cli, tunnel
+from callprobe.settings import Settings, load_dotenv, public_base
+
+ENV = (
+    "GRADIUM_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "VOBIZ_AUTH_ID",
+    "VOBIZ_AUTH_TOKEN",
+    "VOBIZ_FROM_NUMBER",
+    "PUBLIC_URL",
+)
+
+
+@pytest.fixture
+def clean_env(monkeypatch, tmp_path):
+    for name in ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))  # no `ant auth login` profile
+    return monkeypatch
+
+
+def test_nothing_set_lists_every_missing_piece(clean_env):
+    settings = Settings.from_env()
+    assert not settings.ready
+    assert [m.name for m in settings.problems] == [
+        "GRADIUM_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN",
+        "VOBIZ_FROM_NUMBER",
+        "PUBLIC_URL",
+    ]
+
+
+def test_everything_set_is_ready(clean_env):
+    for name, value in {
+        "GRADIUM_API_KEY": "g",
+        "ANTHROPIC_API_KEY": "a",
+        "VOBIZ_AUTH_ID": "MA_X",
+        "VOBIZ_AUTH_TOKEN": "t",
+        "VOBIZ_FROM_NUMBER": "+91 80000 00000",
+    }.items():
+        clean_env.setenv(name, value)
+    settings = Settings.from_env(public_url="abc.trycloudflare.com/")
+    assert settings.ready
+    assert settings.public_url == "https://abc.trycloudflare.com"
+    assert settings.vobiz is not None and settings.vobiz.from_number == "+918000000000"
+
+
+def test_a_bad_from_number_is_reported(clean_env):
+    clean_env.setenv("VOBIZ_AUTH_ID", "MA_X")
+    clean_env.setenv("VOBIZ_AUTH_TOKEN", "t")
+    clean_env.setenv("VOBIZ_FROM_NUMBER", "my number")
+    problems = {m.name: m.how for m in Settings.from_env().problems}
+    assert "country code" in problems["VOBIZ_FROM_NUMBER"]
+
+
+def test_ant_profile_counts_as_claude_credentials(clean_env, tmp_path):
+    (tmp_path / "anthropic").mkdir()
+    assert "ANTHROPIC_API_KEY" not in [m.name for m in Settings.from_env().problems]
+
+
+def test_dotenv_does_not_override_the_environment(clean_env, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("# comment\nGRADIUM_API_KEY='from-file'\nexport PUBLIC_URL=https://x\n")
+    clean_env.setenv("PUBLIC_URL", "https://already")
+    load_dotenv(env)
+    import os
+
+    assert os.environ["GRADIUM_API_KEY"] == "from-file"
+    assert os.environ["PUBLIC_URL"] == "https://already"
+
+
+def test_public_base():
+    assert public_base("") == ""
+    assert public_base(" https://a.example/ ") == "https://a.example"
+    assert public_base("http://localhost:9000") == "http://localhost:9000"
+
+
+def test_tunnel_address_is_read_from_cloudflared_output():
+    line = "2026-12-15 INF |  https://brave-lion-42.trycloudflare.com                   |"
+    assert tunnel.find_url(line) == "https://brave-lion-42.trycloudflare.com"
+    assert tunnel.find_url("INF Starting tunnel") is None
+
+
+def test_tunnel_needs_cloudflared(monkeypatch):
+    monkeypatch.setattr(tunnel.shutil, "which", lambda name: None)
+    with pytest.raises(tunnel.TunnelError, match="brew install cloudflared"):
+        tunnel.start(8787)
+
+
+def test_cli_reports_a_tunnel_failure(monkeypatch, capsys):
+    def fail(port):
+        raise tunnel.TunnelError("cloudflared is not installed")
+
+    monkeypatch.setattr(cli, "start_tunnel", fail)
+    assert cli.main(["--tunnel", "--no-browser"]) == 2
+    assert "cloudflared is not installed" in capsys.readouterr().err
+
+
+def test_cli_version(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--version"])
+    assert capsys.readouterr().out.startswith("callprobe ")
