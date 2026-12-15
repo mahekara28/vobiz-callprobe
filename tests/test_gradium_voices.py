@@ -83,3 +83,21 @@ async def test_fetch_catalog_errors():
             await voices.fetch_catalog(CONFIG, client)
     with pytest.raises(GradiumError, match="not a list"):
         voices.parse_catalog({"voices": []})
+
+
+def test_voice_gender_comes_from_the_catalog_tags():
+    assert voices.Voice("a", "A", "hi", ("region=in", "gender=female")).gender == "female"
+    assert voices.Voice("b", "B", "hi", ("Gender=Male",)).gender == "male"
+    assert voices.Voice("c", "C", "hi", ("gender=neutral",)).gender == ""
+    assert voices.Voice("d", "D", "hi").gender == ""
+
+
+async def test_pick_returns_the_default_voice_with_its_details():
+    hindi = voices.Voice("3bIdO9CHnAh_pRAf", "Brittany", "hi", ("gender=female",))
+    config = GradiumConfig("k")
+    picked = await voices.pick("hi", config, catalog=[hindi])
+    assert picked == hindi
+    assert picked.gender == "female"
+    unknown = await voices.pick("hi", config, catalog=[])
+    assert unknown.uid == "3bIdO9CHnAh_pRAf"
+    assert unknown.gender == ""

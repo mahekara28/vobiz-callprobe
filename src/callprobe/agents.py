@@ -70,8 +70,67 @@ def instructions_for(agent_id: str, custom: str = "") -> str:
     raise AgentError(f"unknown agent {agent_id!r}; choose one of {known}")
 
 
-def system_prompt(instructions: str, language: Language) -> str:
-    """The system prompt for one call: the job, plus the rules of speaking on a phone line."""
+# How a speaker refers to themself, in languages where that depends on the speaker's gender.
+# The model must match the voice the caller hears: a female voice saying "मैं कर रहा हूँ" (male
+# form) sounds wrong to any Hindi speaker.
+SELF_FORMS: dict[str, dict[str, str]] = {
+    "hi": {
+        "female": "मैं बता रही हूँ, मैं कर सकती हूँ, मैं आपकी मदद करूँगी, मैं समझ गई",
+        "male": "मैं बता रहा हूँ, मैं कर सकता हूँ, मैं आपकी मदद करूँगा, मैं समझ गया",
+    },
+    "ar": {
+        "female": "أنا سعيدة بمساعدتك، أنا متأكدة، أنا مستعدة",
+        "male": "أنا سعيد بمساعدتك، أنا متأكد، أنا مستعد",
+    },
+    "fr": {
+        "female": "je suis ravie, je suis désolée, je suis sûre, je suis prête",
+        "male": "je suis ravi, je suis désolé, je suis sûr, je suis prêt",
+    },
+    "es": {
+        "female": "estoy encantada, estoy segura, estoy lista, soy la encargada",
+        "male": "estoy encantado, estoy seguro, estoy listo, soy el encargado",
+    },
+    "pt": {
+        "female": "obrigada, estou encantada, estou pronta, sou a responsável",
+        "male": "obrigado, estou encantado, estou pronto, sou o responsável",
+    },
+    "it": {
+        "female": "sono contenta, sono sicura, sono pronta, sono stata",
+        "male": "sono contento, sono sicuro, sono pronto, sono stato",
+    },
+    "pl": {
+        "female": "sprawdziłam, zarezerwowałam, jestem pewna, byłam",
+        "male": "sprawdziłem, zarezerwowałem, jestem pewien, byłem",
+    },
+}
+
+OPPOSITE = {"female": "male", "male": "female"}
+GRAMMAR = {"female": "feminine", "male": "masculine"}
+
+
+def voice_rules(language: Language, gender: str) -> str:
+    """Rules that keep what the agent says about itself in step with the voice it speaks with."""
+    if gender not in OPPOSITE:
+        return ""
+    rules = [
+        f"- You speak with a {gender} voice, so you are a {gender} speaker. Every word you use "
+        f"about yourself must use {GRAMMAR[gender]} grammatical forms, in every reply, with no "
+        "exceptions."
+    ]
+    forms = SELF_FORMS.get(language.code)
+    if forms:
+        rules.append(
+            f"- In {language.name}, say it like this: {forms[gender]}. Never use the "
+            f"{GRAMMAR[OPPOSITE[gender]]} forms ({forms[OPPOSITE[gender]]})."
+        )
+    return "\n".join(rules) + "\n"
+
+
+def system_prompt(instructions: str, language: Language, gender: str = "") -> str:
+    """The system prompt for one call: the job, plus the rules of speaking on a phone line.
+
+    ``gender`` is the gender of the Gradium voice that speaks the replies ("female", "male",
+    or "" if unknown)."""
     lang = language.name
     if language.native != language.name:
         lang += f" ({language.native})"
@@ -80,6 +139,9 @@ def system_prompt(instructions: str, language: Language) -> str:
         f"Your job: {instructions}\n\n"
         "How to speak:\n"
         f"- Speak only {lang}. If the caller uses another language, answer in {language.name}.\n"
+        + voice_rules(language, gender)
+        + "- You do not know the caller's gender. Never guess it from their name or voice. Address "
+        "them politely in a way that does not mark gender (in Hindi, use आप).\n"
         "- A text-to-speech voice reads out everything you write. Write plain spoken "
         "sentences: no lists, markdown, emoji or symbols.\n"
         "- Keep each reply to one or two short sentences, then let the caller speak.\n"
