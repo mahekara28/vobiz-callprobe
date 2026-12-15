@@ -9,22 +9,25 @@ Two things learned on a real call:
 - cloudflared prints the address before the name exists in public DNS, and Vobiz rejects a
   call whose answer URL does not resolve ("answer_url parameter is not valid"). ``start``
   therefore waits until the name resolves on Cloudflare's public resolver.
-- A quick tunnel can lose its name while cloudflared keeps running. ``is_public`` checks the
-  name again before every call, so the page can say "the tunnel is down" instead of passing
-  on Vobiz's refusal. Both checks use DNS over HTTPS, because this computer's own resolver may
-  cache a miss for minutes.
+- A quick tunnel can lose its name while cloudflared keeps running, and a new one sometimes
+  never gets a name at all. ``start`` tries a few times, and ``TunnelKeeper`` checks the name
+  every minute and before every call, opening a fresh tunnel when it has gone, so a dropped
+  tunnel costs a short wait instead of a restart. The checks use DNS over HTTPS, because this
+  computer's own resolver may cache a miss for minutes.
 
 The tunnel uses cloudflared's HTTP/2 transport, which holds up on networks that throttle QUIC.
 """
 
 from __future__ import annotations
 
+import asyncio
 import queue
 import re
 import shutil
 import subprocess
 import threading
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -101,14 +104,28 @@ async def is_public(url: str, *, client: httpx.AsyncClient | None = None) -> boo
             await client.aclose()
 
 
-def start(port: int, *, timeout_s: float = 90.0) -> Tunnel:
-    """Start a quick tunnel to ``127.0.0.1:port`` and return once its name resolves publicly."""
+def start(port: int, *, timeout_s: float = 60.0, attempts: int = 3) -> Tunnel:
+    """Start a quick tunnel to ``127.0.0.1:port`` and return once its name resolves publicly.
+
+    Cloudflare sometimes hands out a name that never appears in DNS; each attempt starts a new
+    cloudflared, and only the last failure is raised.
+    """
     exe = shutil.which("cloudflared")
     if exe is None:
         raise TunnelError(
             "cloudflared is not installed: run `brew install cloudflared`, or set PUBLIC_URL "
             "to an https address that reaches this computer"
         )
+    error = TunnelError("cloudflared did not start")
+    for _ in range(max(1, attempts)):
+        try:
+            return _start_once(exe, port, timeout_s)
+        except TunnelError as exc:
+            error = exc
+    raise error
+
+
+def _start_once(exe: str, port: int, timeout_s: float) -> Tunnel:
     process = subprocess.Popen(
         [
             exe,
@@ -149,3 +166,41 @@ def start(port: int, *, timeout_s: float = 90.0) -> Tunnel:
     if url:
         raise TunnelError(f"{url} never appeared in public DNS; run callprobe --tunnel again")
     raise TunnelError("cloudflared did not report a tunnel address; try again in a moment")
+
+
+class TunnelKeeper:
+    """Keeps a quick tunnel usable: ``ensure`` checks its name and opens a new one if it is gone."""
+
+    def __init__(
+        self,
+        port: int,
+        tunnel: Tunnel,
+        *,
+        opener: Callable[[int], Tunnel] = start,
+        checker: Callable[[str], Awaitable[bool]] = is_public,
+        on_change: Callable[[str], None] | None = None,
+    ) -> None:
+        self.port, self.tunnel = port, tunnel
+        self.opener, self.checker, self.on_change = opener, checker, on_change
+        self._lock: asyncio.Lock | None = None
+
+    @property
+    def url(self) -> str:
+        return self.tunnel.url
+
+    async def ensure(self) -> str:
+        """The tunnel's address, after opening a fresh tunnel if the current one is gone."""
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            if await self.checker(self.tunnel.url):
+                return self.tunnel.url
+            fresh = await asyncio.to_thread(self.opener, self.port)  # raises TunnelError
+            old, self.tunnel = self.tunnel, fresh
+            old.close()
+            if self.on_change is not None:
+                self.on_change(fresh.url)
+            return fresh.url
+
+    def close(self) -> None:
+        self.tunnel.close()

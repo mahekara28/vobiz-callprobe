@@ -316,3 +316,65 @@ def test_with_recording_off_nothing_is_saved(tmp_path):
         "recordings": [],
     }
     assert not (tmp_path / "recordings").exists()
+
+
+def test_a_dropped_tunnel_is_reopened_before_dialing(dialed):
+    from callprobe.tunnel import Tunnel, TunnelKeeper
+
+    class Proc:
+        def poll(self):
+            return 0
+
+    async def dial(config, to, answer_url, hangup_url):
+        dialed.append((to, answer_url, hangup_url))
+        return "req-1"
+
+    async def voice_for(code):
+        return Voice(f"voice-{code}", "Brittany", code, ("gender=female",))
+
+    async def only_new(url):
+        return url == "https://new-one.trycloudflare.com"
+
+    keeper = TunnelKeeper(
+        8787,
+        Tunnel("https://old-one.trycloudflare.com", Proc()),
+        opener=lambda port: Tunnel("https://new-one.trycloudflare.com", Proc()),
+        checker=only_new,
+    )
+    app = create_app(
+        READY,
+        dial=dial,
+        make_call=lambda room, ws, s: FakeCall(room),
+        voice_for=voice_for,
+        tunnel=keeper,
+    )
+    client = TestClient(app)
+    call_id = client.post("/api/calls", json=BODY).json()["id"]
+    assert dialed[0][1] == f"https://new-one.trycloudflare.com/vobiz/answer/{call_id}"
+    xml = client.post(f"/vobiz/answer/{call_id}").text
+    assert f"wss://new-one.trycloudflare.com/vobiz/media/{call_id}</Stream>" in xml
+
+
+def test_a_tunnel_that_cannot_be_reopened_says_what_to_do(dialed):
+    from callprobe.tunnel import Tunnel, TunnelError, TunnelKeeper
+
+    class Proc:
+        def poll(self):
+            return 0
+
+    async def dead(url):
+        return False
+
+    def fail(port):
+        raise TunnelError("never appeared in public DNS")
+
+    async def voice_for(code):
+        return Voice(f"voice-{code}", "Brittany", code, ("gender=female",))
+
+    keeper = TunnelKeeper(
+        8787, Tunnel("https://old-one.trycloudflare.com", Proc()), opener=fail, checker=dead
+    )
+    client = TestClient(create_app(READY, voice_for=voice_for, tunnel=keeper))
+    response = client.post("/api/calls", json=BODY)
+    assert response.status_code == 503
+    assert "press Call me again" in response.json()["detail"]
