@@ -1,0 +1,299 @@
+"""LiveCall against fake Vobiz, Gradium and Claude: no network, no phone."""
+
+import asyncio
+import base64
+import json
+
+import pytest
+
+from callprobe.audio import FRAME_BYTES
+from callprobe.brain import CALL_CONNECTED, BrainError
+from callprobe.call import LiveCall
+from callprobe.gradium.client import GradiumError
+from callprobe.gradium.stt import Heard, HeardEnd, Pause
+
+
+class FakeVobiz:
+    """The media socket as callprobe sees it: Vobiz's messages in, the agent's out."""
+
+    def __init__(self):
+        self.inbox: asyncio.Queue = asyncio.Queue()
+        self.sent: list[dict] = []
+        self.closed = False
+
+    async def receive_text(self):
+        message = await self.inbox.get()
+        if message is None:
+            raise ConnectionError("closed")
+        return message
+
+    async def send_text(self, data):
+        self.sent.append(json.loads(data))
+
+    async def close(self, code=1000):
+        self.closed = True
+        await self.inbox.put(None)
+
+    def push(self, **message):
+        self.inbox.put_nowait(json.dumps(message))
+
+    def hang_up(self):
+        self.inbox.put_nowait(None)
+
+    def events(self, name):
+        return [m for m in self.sent if m["event"] == name]
+
+
+class FakeEars:
+    def __init__(self):
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.received = bytearray()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def send(self, ulaw):
+        self.received += ulaw
+
+    async def events(self):
+        while True:
+            event = await self.queue.get()
+            if isinstance(event, Exception):
+                raise event
+            yield event
+
+    def say(self, *events):
+        for event in events:
+            self.queue.put_nowait(event)
+
+
+class FakeMouth:
+    def __init__(self, voice):
+        self.voice, self.text, self.done = voice, [], asyncio.Event()
+
+    async def feed(self, text):
+        self.text.append(text)
+
+    async def finish(self):
+        self.done.set()
+
+    async def audio(self):
+        await self.done.wait()
+        spoken = "".join(self.text)
+        self.voice.spoken.append(spoken)
+        for _ in spoken.split():
+            await asyncio.sleep(self.voice.word_s)
+            yield b"\x01" * (FRAME_BYTES * 2 + 40)  # not frame-aligned on purpose
+
+    async def close(self):
+        self.voice.closed_mouths += 1
+
+
+class FakeVoice:
+    def __init__(self, word_s=0.0):
+        self.spoken, self.closed_mouths, self.primed, self.closed = [], 0, False, False
+        self.word_s = word_s
+
+    def prime(self):
+        self.primed = True
+
+    async def take(self):
+        return FakeMouth(self)
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeBrain:
+    def __init__(self, *replies, error_on=None):
+        self.replies, self.error_on, self.seen = list(replies), error_on, []
+
+    async def reply(self, messages):
+        self.seen.append([dict(m) for m in messages])
+        if self.error_on == len(self.seen):
+            raise BrainError("Claude declined to answer this turn")
+        for word in self.replies.pop(0).split(" "):
+            yield word + " "
+
+
+class Harness:
+    def __init__(self, brain, voice=None):
+        self.vobiz, self.ears, self.voice = FakeVobiz(), FakeEars(), voice or FakeVoice()
+        self.brain, self.emitted = brain, []
+        self.call = LiveCall(
+            self.vobiz, ears=self.ears, voice=self.voice, brain=brain, emit=self.emitted.append
+        )
+
+    def of(self, kind):
+        return [e for e in self.emitted if e["type"] == kind]
+
+    async def until(self, predicate, timeout=2.0):
+        async def wait():
+            while not predicate():  # noqa: ASYNC110 - polling fakes is fine in tests
+                await asyncio.sleep(0.005)
+
+        await asyncio.wait_for(wait(), timeout)
+
+    def answer(self):
+        self.vobiz.push(event="start", start={"streamId": "s-1", "callId": "c-1"})
+        self.vobiz.push(event="media", media={"payload": base64.b64encode(b"\xff" * 160).decode()})
+
+
+async def test_greets_then_answers_a_caller_turn():
+    h = Harness(FakeBrain("Hello, Saffron House here.", "Sure, for how many people?"))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+
+    greeting = h.of("agent")[0]
+    assert greeting["greeting"] is True
+    assert greeting["text"] == "Hello, Saffron House here."
+    assert h.brain.seen[0] == [{"role": "user", "content": CALL_CONNECTED}]
+    assert h.vobiz.events("checkpoint") == [
+        {"event": "checkpoint", "streamId": "s-1", "name": "turn-1"}
+    ]
+    frames = h.vobiz.events("playAudio")
+    assert all(len(base64.b64decode(f["media"]["payload"])) == FRAME_BYTES for f in frames)
+    assert frames[0]["media"]["contentType"] == "audio/x-mulaw"
+
+    h.vobiz.push(event="playedStream", name="turn-1")
+    h.ears.say(Heard("I want", 0.2), Heard("a table", 0.6), HeardEnd(1.0), Pause(0.4))
+    await asyncio.sleep(0.02)
+    assert h.of("caller") == []  # not sure the caller is done yet
+    h.ears.say(Pause(0.95))
+    await h.until(lambda: len(h.of("agent")) == 2)
+
+    assert h.of("caller") == [{"type": "caller", "text": "I want a table"}]
+    assert h.brain.seen[1][-2:] == [
+        {"role": "assistant", "content": "Hello, Saffron House here."},
+        {"role": "user", "content": "I want a table"},
+    ]
+    reply = h.of("agent")[1]
+    assert reply["text"] == "Sure, for how many people?"
+    assert reply["interrupted"] is False
+    for key in ("hear_ms", "think_ms", "speak_ms", "total_ms"):
+        assert isinstance(reply[key], int) and reply[key] >= 0
+    assert h.vobiz.events("clearAudio") == []
+
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+    assert h.voice.primed and h.voice.closed
+
+
+async def test_caller_talking_over_the_agent_cuts_it_off():
+    h = Harness(
+        FakeBrain("One two three four five six seven eight.", "Okay."), voice=FakeVoice(word_s=0.03)
+    )
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.vobiz.events("playAudio")) >= 2)
+
+    h.ears.say(Heard("wait", 0.1))
+    await h.until(lambda: len(h.of("agent")) == 1)
+    assert h.of("agent")[0]["interrupted"] is True
+    assert h.vobiz.events("clearAudio") == [{"event": "clearAudio", "streamId": "s-1"}]
+
+    h.ears.say(HeardEnd(0.4), Pause(0.99))
+    await h.until(lambda: len(h.of("agent")) == 2)
+    assert h.of("caller")[-1]["text"] == "wait"
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_no_clear_audio_once_vobiz_has_played_the_reply():
+    h = Harness(FakeBrain("Hi.", "Yes."))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.vobiz.push(event="playedStream", name="turn-1")
+    await asyncio.sleep(0.02)
+    h.ears.say(Heard("hello", 0.1), HeardEnd(0.3), Pause(0.99))
+    await h.until(lambda: len(h.of("agent")) == 2)
+    assert h.vobiz.events("clearAudio") == []
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_a_pause_without_words_is_not_a_turn():
+    h = Harness(FakeBrain("Hi."))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.ears.say(Pause(0.99), Pause(0.99))
+    await asyncio.sleep(0.05)
+    assert h.of("caller") == []
+    assert len(h.brain.seen) == 1
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_a_claude_error_is_reported_and_the_call_goes_on():
+    h = Harness(FakeBrain("Hi.", "Still here.", error_on=2))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.vobiz.push(event="playedStream", name="turn-1")
+    h.ears.say(Heard("hello", 0.1), HeardEnd(0.3), Pause(0.99))
+    await h.until(lambda: len(h.of("error")) == 1)
+    assert "declined" in h.of("error")[0]["text"]
+    h.ears.say(Heard("hello?", 1.1), HeardEnd(1.3), Pause(0.99))
+    await h.until(lambda: len([e for e in h.of("agent") if e["text"]]) == 2)
+    # the failed turn left no assistant message, so the two caller turns were merged
+    assert h.brain.seen[2][-1] == {"role": "user", "content": "hello hello?"}
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_japanese_words_are_joined_without_spaces():
+    h = Harness(FakeBrain("はい。", "かしこまりました。"))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.vobiz.push(event="playedStream", name="turn-1")
+    h.ears.say(Heard("予約", 0.1), Heard("し たい", 0.4), HeardEnd(0.8), Pause(0.99))
+    await h.until(lambda: len(h.of("caller")) == 1)
+    assert h.of("caller")[0]["text"] == "予約したい"
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_listener_failure_is_reported():
+    h = Harness(FakeBrain("Hi."))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    h.ears.say(GradiumError("connection lost"))
+    await h.until(lambda: len(h.of("error")) == 1)
+    assert "connection lost" in h.of("error")[0]["text"]
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_time_limit_closes_the_call():
+    vobiz, emitted = FakeVobiz(), []
+    call = LiveCall(
+        vobiz,
+        ears=FakeEars(),
+        voice=FakeVoice(),
+        brain=FakeBrain(),
+        emit=emitted.append,
+        max_call_s=0.05,
+    )
+    await asyncio.wait_for(call.run(), 2)
+    assert vobiz.closed
+    assert emitted[-1]["type"] == "note"
+
+
+@pytest.mark.parametrize("probability", [0.89, 0.5])
+async def test_end_of_turn_threshold(probability):
+    h = Harness(FakeBrain("Hi.", "Yes."))
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    h.ears.say(Heard("hello", 0.1), Pause(probability))
+    await asyncio.sleep(0.03)
+    assert h.of("caller") == []
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
