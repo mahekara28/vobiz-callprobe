@@ -1,32 +1,27 @@
 name: Bug report
-description: callprobe crashed, hung, or scored a call wrongly
+description: A call failed, sounded wrong, or the page misbehaved
 labels: ["bug"]
 body:
   - type: textarea
     id: what
     attributes:
       label: What happened
-      description: What you ran, what you expected, and what you got instead.
+      description: What you did, what you expected, and what you got instead.
     validations:
       required: true
   - type: input
-    id: command
+    id: call
     attributes:
-      label: Command
-      placeholder: callprobe run --target http://127.0.0.1:5050/answer --languages hi,ar
-  - type: input
-    id: agent
-    attributes:
-      label: Agent under test
-      placeholder: vobiz-ai/Vobiz-Gradium-Voice-Agent @ main
+      label: Language and job
+      placeholder: Hindi, Book a table
   - type: textarea
-    id: results
+    id: details
     attributes:
-      label: results.json or log excerpt
-      description: Remove anything private first. callprobe never writes API keys to results.
-      render: json
+      label: Timings, page error or terminal output
+      description: Remove phone numbers and anything private first. callprobe never prints keys.
+      render: text
   - type: input
     id: version
     attributes:
       label: callprobe version and Python version
-      placeholder: callprobe 0.1.0, Python 3.12
+      placeholder: callprobe 0.2.0, Python 3.12
