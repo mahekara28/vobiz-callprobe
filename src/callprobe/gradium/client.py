@@ -17,6 +17,7 @@ from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.protocol import State
 
 DEFAULT_HOST = "api.gradium.ai"
 
@@ -132,6 +133,10 @@ class Session:
     async def close(self) -> None:
         if self._ws is not None:
             await self._ws.close()
+
+    @property
+    def is_open(self) -> bool:
+        return self._ws is not None and self._ws.state is State.OPEN
 
     async def messages(self) -> AsyncIterator[dict[str, Any]]:
         """Yield server messages until ``end_of_stream``, within the configured timeout."""
