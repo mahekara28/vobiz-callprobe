@@ -32,9 +32,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from callprobe import __version__, languages
+from callprobe import __version__, brain, languages
 from callprobe.agents import AGENTS, CUSTOM, AgentError, instructions_for, system_prompt
-from callprobe.brain import ClaudeBrain
 from callprobe.call import LiveCall
 from callprobe.gradium import voices
 from callprobe.gradium.client import GradiumError
@@ -94,7 +93,7 @@ def live_call(room: Room, websocket: WebSocket, settings: Settings) -> Runnable:
         websocket,
         ears=Listener(settings.gradium, room.language.code),
         voice=SpeechPool(settings.gradium, room.voice_id),
-        brain=ClaudeBrain(room.system),
+        brain=brain.make(settings.brain, room.system),
         emit=room.publish,
     )
 
@@ -148,6 +147,7 @@ def create_app(
             ],
             "agents": [{"id": a.id, "title": a.title, "blurb": a.blurb} for a in AGENTS],
             "custom": CUSTOM,
+            "brain": settings.brain,
             "version": __version__,
         }
 

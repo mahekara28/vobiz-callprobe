@@ -13,7 +13,7 @@ from callprobe.web.server import create_app
 READY = Settings(
     gradium=GradiumConfig("g-key"),
     vobiz=VobizConfig("MA_X", "tok", "+918000000000"),
-    claude=True,
+    brain="gemini",
     public_url="https://pub.example",
 )
 BODY = {"to": "+91 98765 43210", "language": "hi", "agent": "restaurant"}
@@ -68,6 +68,7 @@ def test_setup_lists_languages_and_agents(client):
     assert len(setup["languages"]) == 15
     assert {"code": "hi", "name": "Hindi", "native": "हिन्दी"} in setup["languages"]
     assert [a["id"] for a in setup["agents"]] == ["restaurant", "clinic", "delivery"]
+    assert setup["brain"] == "gemini"
 
 
 def test_not_ready_explains_what_is_missing():
