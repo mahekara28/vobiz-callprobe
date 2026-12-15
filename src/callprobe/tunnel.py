@@ -41,6 +41,13 @@ class TunnelError(RuntimeError):
     pass
 
 
+class TunnelRateLimited(TunnelError):
+    """Cloudflare refused a new quick tunnel (HTTP 429); asking again soon extends the block."""
+
+
+RATE_LIMITED = re.compile(r"status 429|Too Many Requests", re.IGNORECASE)
+
+
 @dataclass
 class Tunnel:
     url: str
@@ -120,6 +127,8 @@ def start(port: int, *, timeout_s: float = 60.0, attempts: int = 3) -> Tunnel:
     for _ in range(max(1, attempts)):
         try:
             return _start_once(exe, port, timeout_s)
+        except TunnelRateLimited:
+            raise  # retrying now would only keep the block going
         except TunnelError as exc:
             error = exc
     raise error
@@ -150,12 +159,18 @@ def _start_once(exe: str, port: int, timeout_s: float) -> Tunnel:
     threading.Thread(target=drain, daemon=True).start()
     deadline = time.monotonic() + timeout_s
     url = ""
+    limited = False
     while time.monotonic() < deadline and not url:
         try:
-            url = find_url(lines.get(timeout=0.5)) or ""
+            line = lines.get(timeout=0.5)
         except queue.Empty:
             if process.poll() is not None:
                 break
+            continue
+        if RATE_LIMITED.search(line):
+            limited = True
+            break
+        url = find_url(line) or ""
     while url and time.monotonic() < deadline:
         if process.poll() is not None:
             break
@@ -163,6 +178,11 @@ def _start_once(exe: str, port: int, timeout_s: float) -> Tunnel:
             return Tunnel(url, process)
         time.sleep(2)
     Tunnel("", process).close()
+    if limited:
+        raise TunnelRateLimited(
+            "Cloudflare is limiting new quick tunnels from this network (HTTP 429). Wait about "
+            "10 minutes before starting callprobe --tunnel again; each try resets the wait."
+        )
     if url:
         raise TunnelError(f"{url} never appeared in public DNS; run callprobe --tunnel again")
     raise TunnelError("cloudflared did not report a tunnel address; try again in a moment")

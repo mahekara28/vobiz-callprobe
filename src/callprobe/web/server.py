@@ -48,7 +48,7 @@ from callprobe.gradium.stt import Listener
 from callprobe.gradium.tts import SpeechPool
 from callprobe.recording import Recorder, RecordingStore
 from callprobe.settings import Settings
-from callprobe.tunnel import TunnelError, TunnelKeeper, is_public
+from callprobe.tunnel import TunnelError, TunnelKeeper, TunnelRateLimited, is_public
 from callprobe.vobiz import VobizConfig, VobizError, normalize_number, place_call, stream_document
 
 PROXY_HEADERS = ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "forwarded")
@@ -247,6 +247,8 @@ def create_app(
         if tunnel is not None:
             try:
                 public["base"] = await tunnel.ensure()  # reopens a dropped tunnel
+            except TunnelRateLimited as exc:
+                raise HTTPException(503, f"The tunnel to this computer dropped. {exc}") from exc
             except TunnelError as exc:
                 raise HTTPException(
                     503,

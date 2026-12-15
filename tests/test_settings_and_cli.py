@@ -214,6 +214,26 @@ async def test_keeper_reports_when_no_new_tunnel_can_be_opened():
     assert keeper.url == first.url  # nothing replaced
 
 
+def test_a_rate_limited_start_is_not_retried(monkeypatch):
+    tries = []
+
+    def once(exe, port, timeout_s):
+        tries.append(port)
+        raise tunnel.TunnelRateLimited("Cloudflare is limiting new quick tunnels")
+
+    monkeypatch.setattr(tunnel.shutil, "which", lambda name: "/usr/bin/cloudflared")
+    monkeypatch.setattr(tunnel, "_start_once", once)
+    with pytest.raises(tunnel.TunnelRateLimited):
+        tunnel.start(8787)
+    assert len(tries) == 1
+
+
+def test_cloudflare_429_is_recognised():
+    line = "quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed"
+    assert tunnel.RATE_LIMITED.search(line)
+    assert not tunnel.RATE_LIMITED.search("INF Requesting new quick Tunnel on trycloudflare.com")
+
+
 def test_start_tries_again_when_a_name_never_resolves(monkeypatch):
     tries = []
 
