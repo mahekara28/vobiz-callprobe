@@ -41,6 +41,7 @@ from callprobe.audio import FRAME_BYTES, SAMPLE_RATE, ULAW_SILENCE
 from callprobe.brain import CALL_CONNECTED, Brain, BrainError, Message
 from callprobe.gradium.client import GradiumError
 from callprobe.gradium.stt import Heard, HeardEnd, ListenEvent, Pause, close_unspaced_gaps
+from callprobe.recording import Recorder
 
 END_OF_TURN = 0.9  # Gradium's inactivity probability that ends the caller's turn
 SETTLE_STEPS = 10  # 80 ms steps with no new word before a reply may play (Gradium's text delay)
@@ -118,10 +119,12 @@ class LiveCall:
         end_of_turn: float = END_OF_TURN,
         settle_steps: int = SETTLE_STEPS,
         max_call_s: float = MAX_CALL_S,
+        recorder: Recorder | None = None,
     ) -> None:
         self.socket, self.ears, self.voice, self.brain = socket, ears, voice, brain
         self.emit, self.clock = emit, clock
         self.end_of_turn, self.settle_steps, self.max_call_s = end_of_turn, settle_steps, max_call_s
+        self.recorder = recorder
         self.messages: list[Message] = []
         self.stream_id = ""
         # Wall time at which the caller's audio stream began. Each frame arrives no earlier than
@@ -194,6 +197,8 @@ class LiveCall:
                 self.audio_t0 = origin if self.audio_t0 is None else min(self.audio_t0, origin)
                 self.audio_bytes += len(frame)
                 self.audio.put_nowait(frame)
+                if self.recorder is not None:
+                    self.recorder.hear(frame)
             elif event == "clearedAudio" or (
                 event == "playedStream" and msg.get("name") == self.checkpoint
             ):
@@ -286,6 +291,8 @@ class LiveCall:
             await self._drop(reply)
         if self.speaking:
             self.speaking = False
+            if self.recorder is not None:
+                self.recorder.clear()
             await self._send({"event": "clearAudio", "streamId": self.stream_id})
 
     # ---- speaking ----------------------------------------------------------------------------
@@ -410,6 +417,8 @@ class LiveCall:
 
     async def _play(self, frame: bytes) -> None:
         self.speaking = True
+        if self.recorder is not None:
+            self.recorder.speak(frame)
         await self._send(
             {
                 "event": "playAudio",
