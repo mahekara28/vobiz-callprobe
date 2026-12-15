@@ -6,6 +6,13 @@ All notable changes to callprobe. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A dropped tunnel no longer needs a restart.** Cloudflare quick tunnels can lose their public
+  name while cloudflared keeps running, or never get one. callprobe now tries a new tunnel up to
+  three times at start-up, checks the name every 45 s while idle and before every call, and
+  opens a fresh tunnel when it is gone.
+
 ### Added
 
 - **Call recordings**: every call is saved on this computer (`recordings/`, git-ignored) as a

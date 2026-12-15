@@ -14,7 +14,7 @@ from pathlib import Path
 from callprobe import __version__
 from callprobe.recording import RecordingStore
 from callprobe.settings import Settings, load_dotenv
-from callprobe.tunnel import Tunnel, TunnelError
+from callprobe.tunnel import Tunnel, TunnelError, TunnelKeeper
 from callprobe.tunnel import start as start_tunnel
 
 
@@ -46,6 +46,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Tunnel: {tunnel.url}", flush=True)
     settings = Settings.from_env(public_url=tunnel.url if tunnel else "")
     recordings = RecordingStore.from_env()
+    keeper = (
+        TunnelKeeper(
+            args.port,
+            tunnel,
+            on_change=lambda url: print(f"Tunnel dropped; reopened at {url}", flush=True),
+        )
+        if tunnel is not None
+        else None
+    )
     page = f"http://127.0.0.1:{args.port}"
     print(f"vobiz-callprobe {__version__} on {page}", flush=True)
     if recordings is not None:
@@ -60,7 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_browser:
             webbrowser.open(page)
         uvicorn.run(
-            create_app(settings, recordings=recordings),
+            create_app(
+                settings,
+                recordings=recordings,
+                tunnel=keeper,
+            ),
             host="127.0.0.1",
             port=args.port,
             log_level="warning",
@@ -68,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        if tunnel is not None:
+        if keeper is not None:
+            keeper.close()
+        elif tunnel is not None:
             tunnel.close()
     return 0
 

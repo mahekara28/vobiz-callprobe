@@ -147,3 +147,103 @@ async def test_is_public_does_not_block_when_dns_cannot_be_asked():
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(broken))
     assert await tunnel.is_public(URL, client=client)
+
+
+class FakeProcess:
+    def __init__(self):
+        self.terminated = False
+
+    def poll(self):
+        return 0 if self.terminated else None
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def fake_tunnel(url):
+    return tunnel.Tunnel(url, FakeProcess())
+
+
+async def test_keeper_leaves_a_working_tunnel_alone():
+    opened = []
+    first = fake_tunnel("https://alive-one.trycloudflare.com")
+
+    async def alive(url):
+        return True
+
+    keeper = tunnel.TunnelKeeper(
+        8787, first, opener=lambda port: opened.append(port), checker=alive
+    )
+    assert await keeper.ensure() == "https://alive-one.trycloudflare.com"
+    assert opened == [] and not first.process.terminated
+
+
+async def test_keeper_reopens_a_tunnel_that_lost_its_name():
+    first = fake_tunnel("https://gone-one.trycloudflare.com")
+    fresh = fake_tunnel("https://fresh-two.trycloudflare.com")
+    changed = []
+
+    async def only_fresh(url):
+        return url == fresh.url
+
+    keeper = tunnel.TunnelKeeper(
+        8787, first, opener=lambda port: fresh, checker=only_fresh, on_change=changed.append
+    )
+    assert await keeper.ensure() == fresh.url
+    assert keeper.url == fresh.url and first.process.terminated
+    assert changed == [fresh.url]
+    assert await keeper.ensure() == fresh.url  # healthy now: no second reopen
+    assert changed == [fresh.url]
+
+
+async def test_keeper_reports_when_no_new_tunnel_can_be_opened():
+    first = fake_tunnel("https://gone-one.trycloudflare.com")
+
+    async def dead(url):
+        return False
+
+    def fail(port):
+        raise tunnel.TunnelError("never appeared in public DNS")
+
+    keeper = tunnel.TunnelKeeper(8787, first, opener=fail, checker=dead)
+    with pytest.raises(tunnel.TunnelError):
+        await keeper.ensure()
+    assert keeper.url == first.url  # nothing replaced
+
+
+def test_a_rate_limited_start_is_not_retried(monkeypatch):
+    tries = []
+
+    def once(exe, port, timeout_s):
+        tries.append(port)
+        raise tunnel.TunnelRateLimited("Cloudflare is limiting new quick tunnels")
+
+    monkeypatch.setattr(tunnel.shutil, "which", lambda name: "/usr/bin/cloudflared")
+    monkeypatch.setattr(tunnel, "_start_once", once)
+    with pytest.raises(tunnel.TunnelRateLimited):
+        tunnel.start(8787)
+    assert len(tries) == 1
+
+
+def test_cloudflare_429_is_recognised():
+    line = "quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed"
+    assert tunnel.RATE_LIMITED.search(line)
+    assert not tunnel.RATE_LIMITED.search("INF Requesting new quick Tunnel on trycloudflare.com")
+
+
+def test_start_tries_again_when_a_name_never_resolves(monkeypatch):
+    tries = []
+
+    def once(exe, port, timeout_s):
+        tries.append(port)
+        if len(tries) < 3:
+            raise tunnel.TunnelError("never appeared in public DNS")
+        return fake_tunnel("https://third-time.trycloudflare.com")
+
+    monkeypatch.setattr(tunnel.shutil, "which", lambda name: "/usr/bin/cloudflared")
+    monkeypatch.setattr(tunnel, "_start_once", once)
+    assert tunnel.start(8787).url == "https://third-time.trycloudflare.com"
+    assert len(tries) == 3

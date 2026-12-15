@@ -24,6 +24,7 @@ served only to this computer, like the rest of the page's API.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -47,11 +48,12 @@ from callprobe.gradium.stt import Listener
 from callprobe.gradium.tts import SpeechPool
 from callprobe.recording import Recorder, RecordingStore
 from callprobe.settings import Settings
-from callprobe.tunnel import is_public
+from callprobe.tunnel import TunnelError, TunnelKeeper, TunnelRateLimited, is_public
 from callprobe.vobiz import VobizConfig, VobizError, normalize_number, place_call, stream_document
 
 PROXY_HEADERS = ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "forwarded")
 KEEPALIVE_S = 15.0
+TUNNEL_CHECK_S = 45.0  # how often an idle server checks that its tunnel still has a name
 
 Dial = Callable[[VobizConfig, str, str, str], Awaitable[str]]
 
@@ -153,9 +155,42 @@ def create_app(
     voice_for: Callable[[str], Awaitable[voices.Voice]] | None = None,
     public_check: Callable[[str], Awaitable[bool]] = is_public,
     recordings: RecordingStore | None = None,
+    tunnel: TunnelKeeper | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="vobiz-callprobe", version=__version__, docs_url=None, redoc_url=None)
     rooms: dict[str, Room] = {}
+    public = {"base": tunnel.url if tunnel is not None else settings.public_url}
+
+    def busy() -> bool:
+        return any(not room.ended for room in rooms.values())
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Quick tunnels can lose their name at any time: check while idle and reopen, so the
+        # next "Call me" does not have to wait for a new tunnel.
+        async def watch() -> None:
+            assert tunnel is not None
+            while True:
+                await asyncio.sleep(TUNNEL_CHECK_S)
+                if not busy():
+                    with contextlib.suppress(TunnelError):
+                        public["base"] = await tunnel.ensure()
+
+        task = asyncio.create_task(watch()) if tunnel is not None else None
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(
+        title="vobiz-callprobe",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     voice_cache: dict[str, voices.Voice] = {}
 
     async def resolve_voice(code: str) -> voices.Voice:
@@ -201,7 +236,7 @@ def create_app(
         if not settings.ready or settings.vobiz is None:
             names = ", ".join(m.name for m in settings.problems)
             raise HTTPException(503, f"finish setup first: {names}")
-        if any(not room.ended for room in rooms.values()):
+        if busy():
             raise HTTPException(409, "a call is already in progress; hang up first")
         try:
             to = normalize_number(body.to)
@@ -209,7 +244,18 @@ def create_app(
             instructions = instructions_for(body.agent, body.instructions)
         except (VobizError, AgentError, languages.UnknownLanguageError) as exc:
             raise HTTPException(400, str(exc)) from exc
-        if not await public_check(settings.public_url):
+        if tunnel is not None:
+            try:
+                public["base"] = await tunnel.ensure()  # reopens a dropped tunnel
+            except TunnelRateLimited as exc:
+                raise HTTPException(503, f"The tunnel to this computer dropped. {exc}") from exc
+            except TunnelError as exc:
+                raise HTTPException(
+                    503,
+                    "The tunnel to this computer dropped and a new one could not be opened. "
+                    "Check your internet connection and press Call me again.",
+                ) from exc
+        elif not await public_check(public["base"]):
             raise HTTPException(
                 503,
                 "The tunnel to this computer is down, so Vobiz cannot reach it. Stop callprobe "
@@ -225,7 +271,7 @@ def create_app(
         room = Room(uuid.uuid4().hex, language, voice.uid, system, title, to[-4:])
         rooms[room.id] = room
         room.publish({"type": "dialing", "language": language.code})
-        base = settings.public_url
+        base = public["base"]
         try:
             await dial(
                 settings.vobiz,
@@ -317,9 +363,7 @@ def create_app(
         if room is None or room.ended:
             xml = '<?xml version="1.0" encoding="UTF-8"?>\n<Response><Hangup/></Response>\n'
             return Response(xml, media_type="text/xml")
-        ws_base = settings.public_url.replace("https://", "wss://", 1).replace(
-            "http://", "ws://", 1
-        )
+        ws_base = public["base"].replace("https://", "wss://", 1).replace("http://", "ws://", 1)
         return Response(stream_document(f"{ws_base}/vobiz/media/{room.id}"), media_type="text/xml")
 
     @app.websocket("/vobiz/media/{call_id}")
