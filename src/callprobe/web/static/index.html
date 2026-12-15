@@ -4,102 +4,72 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#100703">
-  <title>callprobe · multilingual QA for Vobiz voice agents</title>
+  <title>callprobe · get a call from an AI agent in your language</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23E83C00'/%3E%3Cpath d='M9 16h2l2-6 3 12 3-9 2 3h2' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css?v=__VERSION__">
+  <link rel="stylesheet" href="/static/app.css?v=__V__">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="9" fill="#E83C00"/>
-        <path d="M9 16h2l2-6 3 12 3-9 2 3h2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
-      <b>callprobe</b><small>multilingual QA for voice agents</small>
-    </div>
-    <span class="spacer"></span>
-    <span class="pill"><i></i>Vobiz &lt;Stream&gt; · mu-law 8 kHz</span>
-    <span class="pill"><i></i>Gradium TTS + STT · 15 languages</span>
-    <span class="pill" id="judge-pill" hidden><i></i>Claude judge</span>
+  <header class="top">
+    <a class="brand" href="/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#E83C00"/><path d="M9 16h2l2-6 3 12 3-9 2 3h2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      callprobe
+    </a>
+    <span class="stack">Vobiz · Gradium · Claude</span>
   </header>
 
-  <main class="layout">
-    <aside>
-      <section class="panel">
-        <h2>New test run</h2>
-        <div class="seg" role="tablist">
-          <button id="mode-demo" class="on" role="tab">Demo agent</button>
-          <button id="mode-live" role="tab">My Vobiz agent</button>
-        </div>
-        <div id="target-box" hidden>
-          <div class="field-label">Agent answer URL or media socket</div>
-          <input id="target" class="input" placeholder="https://your-agent.example.com/answer" autocomplete="off">
-        </div>
-        <div class="field-label">Caller languages <a id="lang-all">select all</a></div>
-        <div class="chips" id="langs"></div>
-        <div class="field-label">Scenarios</div>
-        <div class="scen" id="scenarios"></div>
-        <button class="btn" id="run-btn">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
-          <span id="run-label">Place test calls</span>
-        </button>
-        <p class="note" id="mode-note"></p>
-        <p class="error-msg" id="run-error" hidden></p>
-      </section>
-      <section class="panel">
-        <h2>Recent runs</h2>
-        <div class="runs" id="runs"><p class="note">No runs yet.</p></div>
-      </section>
-    </aside>
+  <main>
+    <section class="hero">
+      <h1>Get a call from an AI agent<br>in <span id="word" class="word">हिन्दी</span></h1>
+      <p>Your phone rings through Vobiz. The agent speaks with a Gradium voice. You see how fast it answers every turn.</p>
+    </section>
 
-    <section>
-      <div class="panel hero" id="hero">
-        <h1>Hear your agent the way <em>every caller</em> does.</h1>
-        <p>callprobe calls your Vobiz voice agent as native speakers of 15 languages, then scores
-          every call on language, latency, barge-in, number read-back and task completion.</p>
-        <div class="flow">
-          <span class="pill">Gradium TTS caller</span><span class="arrow">→</span>
-          <span class="pill">Vobiz media stream</span><span class="arrow">→</span>
-          <span class="pill">your agent</span><span class="arrow">→</span>
-          <span class="pill">Gradium STT</span><span class="arrow">→</span>
-          <span class="pill">report card</span>
-        </div>
-        <div class="cta">
-          <button class="btn" id="hero-demo">Run the 15-call demo</button>
-        </div>
-        <svg class="wave" viewBox="0 0 600 220" aria-hidden="true" id="wave"></svg>
+    <section class="card" id="setup" hidden>
+      <h2>Finish setup to make calls</h2>
+      <ul id="missing"></ul>
+      <p class="fine">Add these to <code>.env</code>, then restart with <code>callprobe --tunnel</code>.</p>
+    </section>
+
+    <form class="card" id="form" autocomplete="on">
+      <label class="field">
+        <span>Your phone number</span>
+        <input id="to" name="tel" type="tel" inputmode="tel" placeholder="+91 98765 43210" required>
+      </label>
+      <label class="field">
+        <span>Language</span>
+        <select id="language"></select>
+      </label>
+      <div class="field">
+        <span>What the agent does</span>
+        <div class="agents" id="agents" role="radiogroup"></div>
+        <textarea id="instructions" rows="3" maxlength="800" placeholder="For example: you sell gym memberships. Ask what the caller wants to achieve and suggest a plan." hidden></textarea>
       </div>
+      <button class="call" id="call" type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>
+        Call me
+      </button>
+      <p class="error" id="error" hidden></p>
+      <p class="fine">Calls end after 5 minutes. Hang up any time.</p>
+    </form>
 
-      <div id="run-view" hidden>
-        <div class="panel">
-          <div class="run-head">
-            <div>
-              <h1 id="run-id"></h1>
-              <div class="target" id="run-target"></div>
-            </div>
-            <span class="pill demo" id="run-demo" hidden><i></i>Demo mode · simulated agent and speech</span>
-            <div class="counters" id="counters"></div>
-          </div>
-          <div class="progress"><div id="progress"></div></div>
-          <div class="live" id="live"></div>
-        </div>
-
-        <div class="section-title"><h3>Report card</h3><span>scenario × language · click a call to inspect it</span></div>
-        <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
-
-        <div class="section-title"><h3>By language</h3><span>checks passed out of checks that apply</span></div>
-        <div class="board" id="board"></div>
+    <section class="card live" id="live" hidden>
+      <div class="status">
+        <i id="dot"></i><b id="state">Ringing your phone…</b>
+        <span class="clock mono" id="clock"></span>
       </div>
+      <ol class="transcript" id="transcript" aria-live="polite"></ol>
+      <div class="summary" id="summary" hidden>
+        <div class="avg"><b class="mono" id="avg"></b><span>average reply time</span></div>
+        <div class="bar" id="bar"><i class="hear"></i><i class="think"></i><i class="speak"></i></div>
+        <div class="legend"><span class="hear">hearing</span><span class="think">thinking</span><span class="speak">speaking</span></div>
+      </div>
+      <button class="again" id="again" type="button" hidden>New call</button>
     </section>
   </main>
 
-  <div class="scrim" id="scrim" hidden></div>
-  <aside class="drawer" id="drawer" hidden aria-label="Call inspector"></aside>
-
-  <footer class="foot">callprobe is an independent open-source project built on Vobiz telephony and Gradium speech models. Not affiliated with either.</footer>
-  <script src="/static/app.js?v=__VERSION__" type="module"></script>
+  <footer>Not affiliated with Vobiz or Gradium. <a href="https://github.com/mahekara28/callprobe">Source</a></footer>
+  <script src="/static/app.js?v=__V__" defer></script>
 </body>
 </html>

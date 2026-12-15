@@ -3,7 +3,7 @@
 Codes are the ones Gradium's STT ``json_config.language`` accepts. Gradium TTS has no language
 parameter: the language is the voice's, so each language needs a voice. Defaults below are
 Gradium's documented flagship voices; languages without one are resolved from the voice
-catalog at run time, or set in ``callprobe.yaml``.
+catalog when a call starts.
 """
 
 from __future__ import annotations

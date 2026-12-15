@@ -2,312 +2,205 @@
 
 # callprobe
 
-**Hear your voice agent the way every caller does.**
+**Get a phone call from an AI agent, in your language.**
 
-callprobe calls your [Vobiz](https://vobiz.ai) phone agent as native speakers of the 15
-languages [Gradium](https://gradium.ai) speaks, then scores every call on language, latency,
-barge-in, number read-back and task completion.
+Type your number, pick one of the 15 languages [Gradium](https://gradium.ai) speaks, pick a job.
+Your phone rings through [Vobiz](https://vobiz.ai). The agent talks to you with a Gradium voice
+and Claude as its brain, and the page shows how fast it answered every turn.
 
 [![CI](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-E83C00)
-![Languages](https://img.shields.io/badge/caller%20languages-15-E83C00)
+![Languages](https://img.shields.io/badge/languages-15-E83C00)
 ![License](https://img.shields.io/badge/license-MIT-17130F)
 
-<img src="docs/images/report-card.png" alt="callprobe dashboard: a 15-call report card across five languages" width="920">
+<img src="docs/images/live-call.png" alt="A live call in Hindi: the transcript, and the time each reply took" width="560">
 
 </div>
 
-| | |
-|---|---|
-| Telephony | Vobiz bidirectional `<Stream>`, mu-law 8 kHz, 20 ms frames |
-| Synthetic callers | Gradium TTS, `ulaw_8000`, one voice per language |
-| Hearing the agent | Gradium STT, `ulaw_8000`, `language: "any"` |
-| Languages | en, fr, de, es, pt, hi, ar, ja, ko, nl, fi, it, no, pl, sv |
-| Checks | language · latency · playback gaps · barge-in · read-back · task (Claude judge, optional) |
-| Interfaces | CLI with CI exit codes, markdown report card, web dashboard |
-| Stack | Python 3.10+, asyncio, websockets, httpx; FastAPI for the dashboard |
-
----
-
-## Contents
-
-- [Why](#why)
-- [How it works](#how-it-works)
-- [Quick start](#quick-start)
-- [Test your own agent](#test-your-own-agent)
-- [The dashboard](#the-dashboard)
-- [What gets checked](#what-gets-checked)
-- [Scenarios](#scenarios)
-- [Configuration](#configuration)
-- [Use it in CI](#use-it-in-ci)
-- [Project structure](#project-structure)
-- [Development](#development)
-- [Status and limits](#status-and-limits)
-
----
-
 ## Why
 
-Most phone agents are tested in English and Hindi, by the people who built them, on good
-connections. Their callers are not. The failures that matter on a real line are specific and
-easy to miss:
+A voice agent that sounds great in an English demo can fall apart on a real phone line in Hindi
+or Arabic: it answers too slowly, mangles a number, or talks over the caller. The only way to
+know is to call it. callprobe makes that a 30-second job: one form, one button, a real call, and
+the timing of every reply broken into **hearing**, **thinking** and **speaking**, so you can see
+where the seconds go.
 
-- the agent answers a Japanese caller in English,
-- reads an order number back with one digit wrong, or as "forty-eight thousand…",
-- keeps talking when the caller interrupts,
-- leaves dead air mid-sentence while it generates,
-- takes two seconds to answer in one language and half a second in another.
+## Run it
 
-callprobe catches these before callers do, in every language your agent claims to speak.
+You need Python 3.10+, three accounts (Gradium, Anthropic, Vobiz) and
+[cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+for a free tunnel.
+
+```bash
+git clone https://github.com/mahekara28/callprobe && cd callprobe
+make install                 # .venv with callprobe and dev tools
+cp .env.example .env         # fill in the keys below
+brew install cloudflared     # or see Cloudflare's downloads page
+.venv/bin/callprobe --tunnel # opens http://127.0.0.1:8787
+```
+
+| Setting | Where to get it |
+|---|---|
+| `GRADIUM_API_KEY` | [gradium.ai](https://gradium.ai) → API keys |
+| `ANTHROPIC_API_KEY` | run `ant auth login` once instead, or create a key in the Claude Console |
+| `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN` | Vobiz console → **Voice → Voice Applications → Overview** |
+| `VOBIZ_FROM_NUMBER` | Vobiz console → **Phone Numbers**: a number you bought, with its country code |
+
+If anything is missing, the page lists it instead of the form.
+
+### Setting up Vobiz, step by step
+
+A new Vobiz account is an empty phone line: nothing happens until you give it a number to call
+from. callprobe does the rest.
+
+1. Sign up at [console.vobiz.ai](https://console.vobiz.ai). New accounts get ₹25 of credit.
+2. **Phone Numbers → Buy**: pick a number. This is the caller ID your phone will show.
+3. **Voice → Voice Applications → Overview**: copy the **Auth ID** and **Auth Token**.
+4. Put all three in `.env`. You do **not** need to create a Voice Application or set an answer
+   URL: callprobe passes its own answer URL with every call it places.
 
 ## How it works
 
 ```mermaid
 flowchart LR
+    you(["Your phone"])
+    subgraph vobiz["Vobiz"]
+        api["Call API"]
+        line["Phone line<br/>mu-law 8 kHz"]
+    end
+    subgraph cp["callprobe (your computer)"]
+        page["Page<br/>form + live transcript"]
+        server["Server"]
+        call["LiveCall"]
+    end
     subgraph gradium["Gradium"]
-        tts["TTS<br/>native caller voices"]
-        stt["STT<br/>language: any"]
+        stt["STT<br/>words + end of turn"]
+        tts["TTS<br/>voice per language"]
     end
-    subgraph cp["callprobe"]
-        scen["Scenarios<br/>YAML x 15 languages"]
-        emu["Vobiz emulator<br/>start · media · playedStream"]
-        checks["Checks"]
-        out["Report card<br/>results.json · WAV"]
-    end
-    agent(["Your agent<br/>on Vobiz"])
+    claude["Claude<br/>writes each reply"]
 
-    scen -- "caller lines" --> tts
-    tts -- "mu-law 8 kHz" --> emu
-    emu <-- "Vobiz &lt;Stream&gt;<br/>20 ms frames, real time" --> agent
-    emu -- "agent audio" --> stt
-    stt -- "words + timestamps" --> checks
-    emu -- "call timeline" --> checks
-    checks --> out
+    page -- "Call me" --> server
+    server -- "POST /Call/" --> api
+    api -- "rings" --> you
+    you <--> line
+    line -- "answer URL, then<br/>&lt;Stream&gt; WebSocket" --> call
+    call -- "caller audio" --> stt
+    stt -- "words, pause" --> call
+    call -- "conversation" --> claude
+    claude -- "reply, streamed" --> tts
+    tts -- "audio, streamed" --> call
+    call -- "playAudio" --> line
+    call -- "transcript + timing" --> page
 
-    classDef vobiz fill:#E83C00,stroke:#B02E00,color:#FFFFFF
-    classDef gradium fill:#1A0F09,stroke:#FF7A3D,color:#F5EEEA
-    classDef probe fill:#FDF7F3,stroke:#E83C00,color:#17130F
+    classDef vz fill:#E83C00,stroke:#B02E00,color:#FFFFFF
+    classDef gr fill:#1A0F09,stroke:#FF7A3D,color:#F5EEEA
+    classDef me fill:#FDF7F3,stroke:#E83C00,color:#17130F
     classDef ext fill:#F5EEEA,stroke:#726863,color:#17130F
-    class emu vobiz
-    class tts,stt gradium
-    class scen,checks,out probe
-    class agent ext
+    class api,line vz
+    class stt,tts gr
+    class page,server,call me
+    class you,claude ext
 ```
 
-callprobe plays the part of Vobiz on the call. It asks your agent's answer URL for its media
-socket exactly as Vobiz does on an inbound call, then:
+1. **Dial.** The page posts your number, language and job. The server asks Vobiz's Call API to
+   ring you from your Vobiz number, with an answer URL that points back at callprobe through the
+   tunnel.
+2. **Connect.** When you pick up, Vobiz fetches the answer URL. callprobe replies with a
+   bidirectional `<Stream>`, and Vobiz opens a WebSocket that carries the call's audio both ways
+   as 20 ms frames of mu-law 8 kHz.
+3. **Listen.** Your voice goes straight to Gradium's live speech-to-text, which returns words and,
+   every 80 ms, the probability that you have stopped talking.
+4. **Think and speak.** When you stop, Claude writes the reply in the call's language. Each word
+   is streamed into Gradium's text-to-speech as it is written, and Gradium's audio is relayed to
+   Vobiz as it arrives, so you hear the first words before the reply is finished.
+5. **Show.** Every turn goes to the page as it happens, with its timing.
 
-1. **speaks** each scenario line as a native caller, synthesized by Gradium in `ulaw_8000`, the
-   same format the line carries, sent as real-time 20 ms frames;
-2. **listens** like a phone line: your agent's audio "plays" in real time, `playedStream` waits
-   until it has played, and `clearAudio` cuts it off;
-3. **interrupts** when a scenario says so, while your agent is still talking;
-4. **transcribes** every reply with Gradium STT without hinting the language;
-5. **scores** the call and saves the audio, so you can hear exactly what happened.
+Gradium speaks and hears `ulaw_8000`, the exact format a Vobiz line carries, so audio is never
+resampled anywhere.
 
-Because it works at the protocol level, it tests any agent on Vobiz: Gemini Live, Pipecat,
-LiveKit, OpenAI Realtime, or your own bridge. More in [docs/architecture.md](docs/architecture.md).
+### One turn, in time
 
-## Quick start
-
-Try the whole pipeline offline first. The demo needs no API keys and places no calls:
-
-```bash
-pip install "callprobe[web] @ git+https://github.com/mahekara28/callprobe.git"
-callprobe demo          # 15 calls against a built-in agent, report card in callprobe-results/
-callprobe ui --open     # the dashboard on http://127.0.0.1:8787
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Phone (Vobiz)
+    participant L as LiveCall
+    participant S as Gradium STT
+    participant C as Claude
+    participant T as Gradium TTS
+    P->>L: media (your voice)
+    L->>S: audio
+    S-->>L: words ... then "stopped" ≥ 0.9
+    Note over L: hear: your last word → judged done
+    L->>C: conversation so far
+    C-->>T: reply text, word by word
+    Note over L,C: think: judged done → first words
+    T-->>L: audio
+    Note over L,T: speak: first words → first audio
+    L->>P: playAudio frames, then a checkpoint
 ```
 
-The demo agent speaks five languages and has **one realistic flaw per language**, so the report
-card shows what callprobe catches:
+Gradium's words arrive about 0.8 s behind the audio, but its "stopped" estimate does not, so on a
+real call it can fire before your last words are transcribed. callprobe therefore drafts the
+reply at once but plays nothing until 0.8 s pass with no new word; a late word drops the draft
+silently and the turn goes on. Claude takes about that long to start writing, so the wait costs
+almost nothing. If you talk over the agent, it stops: the reply is cancelled and a `clearAudio`
+drops whatever Vobiz has not played yet.
 
-| Language | Flaw | Caught by |
-|---|---|---|
-| English | none, the baseline | everything passes |
-| Hindi | slow to answer a booking; stalls mid-sentence on a read-back | `latency`, `gaps` |
-| Arabic | reads 48213 back as 48218 | `readback` |
-| Japanese | confirms the booking in English | `language` |
-| Spanish | talks straight over the caller | `barge_in` |
+More detail, including the Vobiz and Gradium wire formats, in
+[docs/architecture.md](docs/architecture.md).
 
-See the [sample report card](docs/sample-report.md) from a demo run.
+## What the numbers mean
 
-## Test your own agent
+Each agent reply on the page carries its total time and three parts:
 
-You need a [Gradium](https://gradium.ai) API key and an agent that answers a Vobiz `<Stream>`,
-such as [vobiz-ai/Vobiz-Gradium-Voice-Agent](https://github.com/vobiz-ai/Vobiz-Gradium-Voice-Agent).
-
-```bash
-export GRADIUM_API_KEY=...            # or put it in .env
-export ANTHROPIC_API_KEY=...          # optional: enables the task-completion judge
-
-# your agent running locally, e.g. `python app.py` on port 5050
-callprobe run --target http://127.0.0.1:5050/answer --via-answer-host --languages hi,ar,ja,es
-```
-
-Each call prints one line as it finishes, then the path of the report card. This is real output
-from the demo agent; a live run looks the same:
-
-```
-callprobe run 20261213-202209: 15 calls -> ws://127.0.0.1:<port>/media/demo
-  PASS  barge-in/en  language:pass latency:pass gaps:pass barge_in:pass readback:skip task:skip
-  FAIL  barge-in/es  language:pass latency:pass gaps:pass barge_in:fail readback:skip task:skip
-  FAIL  order-readback/ar  language:pass latency:pass gaps:pass barge_in:skip readback:fail task:skip
-  ...
-done: 10 pass, 5 fail
-report: callprobe-results/20261213-202209/report.md
-```
-
-`--target` is your agent's **answer URL** (what you set on the Vobiz application) or its media
-socket (`ws://` or `wss://`) directly. `--via-answer-host` connects to the socket on the answer
-URL's host, which skips your tunnel when the agent runs on the same machine.
-
-## The dashboard
-
-`callprobe ui` serves a dashboard over the same runner: start runs against the demo agent or
-your own, watch calls progress live, and open any call to see what happened.
-
-<table>
-<tr>
-<td width="50%"><img src="docs/images/inspector-barge-in.png" alt="Call inspector for a Spanish barge-in failure: the agent kept talking 4.5 seconds after the caller cut in"></td>
-<td width="50%"><img src="docs/images/inspector-readback.png" alt="Call inspector for an Arabic read-back failure: expected 48213, the agent said 48218"></td>
-</tr>
-<tr>
-<td><b>Barge-in, Spanish.</b> The timeline shows the caller cutting in and the agent talking
-straight through for 4.5 s without ever sending <code>clearAudio</code>.</td>
-<td><b>Read-back, Arabic.</b> The agent read 48213 back as 48218. Play any turn, caller or agent,
-to hear exactly what was said.</td>
-</tr>
-</table>
-
-The call inspector shows a timeline of who spoke when, with the barge-in cut and `clearAudio`;
-every check against its limit; and the transcript, with playback of every turn. Link straight to
-a call with `/?run=<id>&call=<scenario>/<lang>`. The API is documented at `/api/docs`.
-
-## What gets checked
-
-| Check | Question | How | Default limit |
+| Part | From | To | What moves it |
 |---|---|---|---|
-| `language` | Did it answer in the caller's language? | Gradium STT with `language: "any"`, then Unicode script and function-word detection for all 15 languages | - |
-| `latency` | How long until the caller hears it? | caller's last frame → first *audible* reply frame | 1500 ms |
-| `gaps` | Does it go silent mid-sentence? | reply audio arriving after the previous chunk finished playing | 250 ms |
-| `barge_in` | Does it stop when interrupted? | caller cut-in → `clearAudio` (or end of queued audio) | 800 ms |
-| `readback` | Did it read the number back right? | digit words in 15 languages plus native numerals, per reply | exact |
-| `task` | Did it do what the caller needed? | Claude as judge, strict JSON through structured outputs | judge |
+| **hear** | your last word ends | callprobe judges you done | Gradium's end-of-turn estimate |
+| **think** | judged done | Claude's first words | the model and its effort (`CALLPROBE_MODEL`) |
+| **speak** | Claude's first words | first audio sent to Vobiz | Gradium TTS start-up (a socket is kept open) |
 
-Details, edge cases and how to add a check: [docs/checks.md](docs/checks.md).
+The bar under the transcript averages them over the call. The greeting shows the time from
+pick-up to the agent's first words. callprobe uses `claude-opus-5-5` at low effort; set
+`CALLPROBE_MODEL` to try another model and compare the **think** column.
 
-## Scenarios
+## Safety and cost
 
-Three scenarios ship built in, in English, Hindi, Arabic, Japanese and Spanish:
-`order-readback`, `appointment` and `barge-in`. Scenarios are YAML, so adding a language or a
-scenario needs no Python:
+- The tunnel makes your computer reachable from the internet, and the page can place billed
+  calls. Requests that come through the tunnel can reach only Vobiz's three callback URLs, each
+  behind a random 128-bit call id; the page and its API answer only on `127.0.0.1`.
+- One call at a time, and every call ends after 5 minutes.
+- Each call costs Vobiz minutes, Gradium characters and Claude tokens. A call holds two Gradium
+  TTS sessions (one speaking, one kept ready), which is the free plan's limit.
+- Keys stay in `.env` (git-ignored) and are never sent to the page or written to logs.
 
-```yaml
-id: order-readback
-title: Read back an order number
-goal: The agent repeats the order number 4-8-2-1-3 back to the caller correctly.
-expect:
-  digits: ["48213"]
-locales:
-  hi:
-    turns:
-      - say: "नमस्ते, मैं अपने ऑर्डर के बारे में कॉल कर रही हूँ। मेरा ऑर्डर नंबर है चार, आठ, दो, एक, तीन।"
-      - say: "क्या आप ऑर्डर नंबर एक बार दोहरा कर बता सकते हैं?"
-```
-
-Only English is reviewed by a native speaker so far. If you speak Hindi, Arabic, Japanese or
-Spanish, a review is the most useful contribution you can make. See [docs/scenarios.md](docs/scenarios.md).
-
-## Configuration
-
-Keep a team's setup in `callprobe.yaml` (flags override it; secrets stay in the environment):
-
-```yaml
-target: https://agent.example.com/answer
-languages: [en, hi, ar, ja, es]
-scenarios: [order-readback, barge-in]   # omit for all
-scenarios_dir: ./scenarios              # your own scenario files
-concurrency: 2                          # Gradium's free plan allows 2 TTS sessions at once
-voices: {ar: <gradium voice id>}        # otherwise: flagship defaults, then the voice catalog
-thresholds: {latency_ms: 1500, gap_ms: 250, barge_in_ms: 800}
-```
-
-| Command | What it does |
-|---|---|
-| `callprobe run` | Call an agent in every scenario and language, write `report.md`, exit 1 on any failure |
-| `callprobe demo` | The same, offline, against the built-in demo agent |
-| `callprobe ui` | The web dashboard (`pip install 'callprobe[web]'`) |
-| `callprobe report <run dir>` | Re-render the report card from `results.json` |
-| `callprobe scenarios` / `languages` | What is available |
-| `callprobe voices --language ar` | Gradium catalog voices for a language |
-
-| Environment | |
-|---|---|
-| `GRADIUM_API_KEY` | required for real runs |
-| `GRADIUM_HOST` | `api.gradium.ai` by default |
-| `ANTHROPIC_API_KEY` | optional, enables the `task` check (`pip install 'callprobe[judge]'`) |
-| `CALLPROBE_JUDGE_MODEL` | judge model, `claude-opus-5-5` by default |
-
-## Use it in CI
-
-`callprobe run` exits `1` when any call fails, so it can gate a deploy. Add the report card to
-the job summary:
-
-```yaml
-- run: pip install "callprobe @ git+https://github.com/mahekara28/callprobe.git"
-- run: callprobe run --target "$AGENT_ANSWER_URL" --languages all
-  env:
-    GRADIUM_API_KEY: ${{ secrets.GRADIUM_API_KEY }}
-- if: always()
-  run: cat callprobe-results/*/report.md >> "$GITHUB_STEP_SUMMARY"
-```
-
-## Project structure
+## Project layout
 
 ```
 src/callprobe/
-├── cli.py            the `callprobe` command
-├── runner.py         scenario x language matrix, concurrency, progress events
-├── emulator.py       plays Vobiz on one call, in real time
-├── recording.py      the call timeline and the playback model
-├── protocol.py       every Vobiz <Stream> event
-├── answer.py         reads an agent's <Stream> from its answer URL
-├── gradium/          TTS, STT, voice selection, audio cache
-├── checks/           language, latency, gaps, barge_in, readback, task
-├── scenarios/        built-in scenarios (YAML)
-├── results.py        results.json and call audio
-├── report.py         markdown report card
-├── web/              FastAPI dashboard (static, no build step)
-└── demo/             offline demo agent and simulated speech
-tests/                pytest; fakes for Gradium and agents in tests/fakes/
-docs/                 architecture, checks, scenarios
+  vobiz.py        place a call; the <Stream> answer document
+  call.py         one live call: turn taking, barge-in, timing
+  brain.py        Claude, streamed, with server-side fallbacks
+  agents.py       the three ready-made jobs and the phone-call system prompt
+  gradium/        live STT (Listener) and streaming TTS (SpeechPool), voice catalog
+  languages.py    the 15 languages and their default voices
+  settings.py     .env and what is still missing
+  tunnel.py       Cloudflare quick tunnel
+  web/            FastAPI server; static/ is plain HTML, CSS and JS
+tests/            no keys, no network: fakes for Vobiz, Gradium and Claude
 ```
 
-## Development
+## Develop
 
 ```bash
-git clone https://github.com/mahekara28/callprobe.git && cd callprobe
-make install   # .venv, editable install with dev tools, pre-commit hooks
-make check     # ruff, mypy --strict, pytest: exactly what CI runs
+make check    # ruff, mypy --strict and pytest: what CI runs on Python 3.10 to 3.13
 ```
 
-The test suite needs no API keys and places no calls. It runs against a local server that speaks
-Gradium's real WebSocket protocol, fake agents that misbehave on purpose, and the real emulator.
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+The tests drive `LiveCall` with a fake Vobiz socket, a fake Gradium server that speaks the real
+WebSocket protocol, and a scripted Claude, so the whole call loop runs offline in under two
+seconds. See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 
-## Status and limits
+## License
 
-- **Tested offline, end to end.** Everything runs in CI against faithful fakes of Gradium's
-  protocol and Vobiz's stream, and against the demo agent. The first run against the live Gradium
-  API and a real Vobiz agent is the next milestone; please open an issue with what you find.
-- **Emulated line, not the PSTN.** callprobe connects to your agent's media socket the way
-  Vobiz does, so it does not measure carrier latency or real line noise.
-- **Scenario text needs native review** in every language except English.
-- **Gradium plan limits apply.** The free plan allows 2 concurrent TTS sessions and 1,500
-  characters per session; keep `concurrency` low on a free key. Caller audio is cached, so
-  re-runs cost nothing for TTS.
-
----
-
-<sub>callprobe is an independent open-source project built on Vobiz telephony and Gradium speech
-models. It is not affiliated with or endorsed by either. MIT licensed.</sub>
+MIT. callprobe is an independent project and is not affiliated with Vobiz, Gradium or
+Anthropic.

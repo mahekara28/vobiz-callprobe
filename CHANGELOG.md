@@ -4,6 +4,37 @@ All notable changes to callprobe. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-15
+
+callprobe is now a one-page app that calls you. The offline test harness is gone.
+
+### Added
+
+- **Call me**: type a phone number, pick one of 15 languages and a job, and Vobiz rings you
+  with an AI agent on the line. Three ready-made jobs (book a table, see a doctor, track an
+  order) or your own instructions.
+- **Live call loop** (`call.py`): Gradium live STT with its end-of-turn estimate, Claude
+  streamed word by word into Gradium TTS over a socket kept open in advance, barge-in with
+  `clearAudio`, and a 5-minute limit.
+- **Reply timing**: every turn split into hear, think and speak, and an average for the call.
+- **Vobiz client**: outbound calls through the Call API and the bidirectional `<Stream>`
+  answer document; the hangup cause shown on the page.
+- **`callprobe --tunnel`**: a Cloudflare quick tunnel for Vobiz's callbacks. Requests through
+  the tunnel can reach only `/vobiz/*`.
+- **Setup check**: the page lists any missing key with where to get it, including the Vobiz
+  console steps.
+
+### Fixed
+
+- Replies no longer answer half a sentence: on the live API Gradium's end-of-turn estimate can
+  arrive before the last words are transcribed, so a reply is drafted at once but plays only
+  after 0.8 s with no new word.
+
+### Removed
+
+- The Vobiz emulator, scenarios, checks, report card, demo agent and the old dashboard, with
+  their commands (`run`, `demo`, `ui`, `report`, `scenarios`, `languages`, `voices`).
+
 ## [0.1.0] - 2026-12-13
 
 The first release: test a Vobiz voice agent in the 15 languages Gradium speaks.
@@ -38,4 +69,5 @@ The first release: test a Vobiz voice agent in the 15 languages Gradium speaks.
   protocol-faithful fakes and the demo agent.
 - Scenario text is reviewed by a native speaker only in English.
 
+[0.2.0]: https://github.com/mahekara28/callprobe/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mahekara28/callprobe/releases/tag/v0.1.0

@@ -17,6 +17,7 @@ from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.protocol import State
 
 DEFAULT_HOST = "api.gradium.ai"
 
@@ -114,20 +115,25 @@ class Session:
             raise GradiumError(str(msg.get("message", "unknown error")), msg.get("code"))
         return msg
 
-    async def messages(self) -> AsyncIterator[dict[str, Any]]:
-        """Yield server messages until ``end_of_stream``, within the configured timeout."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.config.timeout_s
+    async def stream(self) -> AsyncIterator[dict[str, Any]]:
+        """Yield server messages until ``end_of_stream`` or the socket closes, with no deadline.
+
+        For sessions that last as long as a phone call."""
         while True:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                raise GradiumError(f"Gradium did not finish within {self.config.timeout_s:.0f} s")
             try:
-                msg = await asyncio.wait_for(self._recv(), remaining)
-            except asyncio.TimeoutError:
-                raise GradiumError(
-                    f"Gradium did not finish within {self.config.timeout_s:.0f} s"
-                ) from None
+                msg = await self._recv()
+            except GradiumError as exc:
+                if isinstance(exc.__cause__, ConnectionClosed):
+                    return
+                raise
             if msg.get("type") == "end_of_stream":
                 return
             yield msg
+
+    async def close(self) -> None:
+        if self._ws is not None:
+            await self._ws.close()
+
+    @property
+    def is_open(self) -> bool:
+        return self._ws is not None and self._ws.state is State.OPEN

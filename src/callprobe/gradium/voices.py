@@ -1,7 +1,7 @@
 """Pick a Gradium voice for each language.
 
 Gradium TTS speaks the language of the voice, so every language under test needs one. The order
-of preference is: a voice set in config, the flagship voice Gradium documents for that language,
+of preference is: an explicit override, the flagship voice Gradium documents for that language,
 then a voice from the catalog (``GET /api/voices/?include_catalog=true``) whose language matches,
 preferring voices tagged for customer service.
 """
@@ -120,7 +120,7 @@ async def resolve(
                 missing.remove(code)
     if missing:
         raise GradiumError(
-            f"no Gradium voice found for {', '.join(missing)}; set one under `voices:` in "
-            "callprobe.yaml (list voices with `callprobe voices --language <code>`)"
+            f"no Gradium voice found for {', '.join(missing)}; add a default_voice for it in "
+            "callprobe/languages.py"
         )
     return chosen

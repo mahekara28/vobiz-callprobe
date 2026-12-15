@@ -1,0 +1,23 @@
+name: Idea or language request
+description: Propose a ready-made job, a language improvement, or a feature
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Request type
+      options:
+        - New ready-made job
+        - Better speech in a language
+        - Feature
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: >
+        For a job, describe what the agent should do and how the call ends. For a language,
+        say what sounded wrong and how a native speaker would say it.
+    validations:
+      required: true

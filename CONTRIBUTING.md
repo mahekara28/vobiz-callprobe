@@ -1,7 +1,8 @@
 # Contributing to callprobe
 
-Thanks for helping make phone voice agents work for more callers. The most useful contributions
-are new scenarios, native-speaker review of scenario text, and new checks.
+Thanks for helping voice agents work for more callers. Useful contributions: new ready-made
+jobs, better prompts for a language you speak natively, latency improvements, and bug reports
+from real calls.
 
 ## Set up
 
@@ -12,36 +13,34 @@ make install    # .venv, editable install with dev tools, pre-commit hooks
 make check      # lint, strict types and tests: the same as CI
 ```
 
-The test suite needs no API keys and places no calls. It runs against a fake agent, a fake
-Gradium server and a fake Vobiz stream, all in-process.
+The test suite needs no API keys and places no calls. It drives a whole call with a fake Vobiz
+socket, a fake Gradium server and a scripted Claude, all in-process.
 
 ## Workflow
 
 1. Open an issue first for anything bigger than a small fix, so we can agree on the approach.
-2. Branch from `main` with a short descriptive name: `feat/hindi-numbers`, `fix/barge-in-timing`,
-   `docs/scenario-guide`.
+2. Branch from `main` with a short descriptive name: `feat/arabic-greeting`,
+   `fix/barge-in-echo`, `docs/vobiz-setup`.
 3. Keep commits small and coherent. Use [Conventional Commits](https://www.conventionalcommits.org/):
-   `feat(checks): ...`, `fix(emulator): ...`, `docs: ...`, `test: ...`, `ci: ...`, `chore: ...`.
+   `feat(call): ...`, `fix(vobiz): ...`, `docs: ...`, `test: ...`, `ci: ...`, `chore: ...`.
 4. Run `make check` before you push. Add or update tests next to the behaviour you change, and
    cover failures and edge cases, not only the happy path.
 5. Open a pull request using the template. CI must pass before merge. We merge with merge commits
    and do not rewrite published history.
 
-## Adding or reviewing a language
+## Adding a ready-made job
 
-Scenario text lives in `scenarios/*.yaml`, one block per language. If you are a native speaker:
+Jobs live in `src/callprobe/agents.py`. A good one is short, has a clear end, and includes the
+things phone agents get wrong: a name, a number to read back, a date or time. Add it to
+`AGENTS` and to `tests/test_agents_and_brain.py`.
 
-- Make the caller lines sound like a real person on the phone, not a textbook.
-- Write numbers the way a caller would say them (for example, digit by digit for order numbers).
-- Mark the scenario `reviewed: true` for your language in the same pull request.
+## Testing with a real call
 
-## Adding a check
-
-A check takes one finished call and returns pass, fail, skip or error with a value and a short
-reason. See `src/callprobe/checks/` and `docs/checks.md`. A new check needs unit tests with a
-recorded call that passes and one that fails.
+Real calls are billed and ring a real phone: only call numbers you own. Start with
+`make run`, call yourself, and attach the page's timings (or a screenshot) to your pull request
+when you change anything on the call path.
 
 ## Reporting a bug
 
-Use the bug report template and attach the `results.json` from the run if you can. It contains
-timings and transcripts but no credentials.
+Use the bug report template. Say which language and job you used, and paste the timings or the
+error the page showed. Never paste keys.

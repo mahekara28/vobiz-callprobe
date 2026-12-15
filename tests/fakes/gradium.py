@@ -14,21 +14,26 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.http11 import Request, Response
 
 from callprobe.gradium import GradiumConfig
-from tests.fakes.sound import speech_for
 
 API_KEY = "test-key"
 CHUNK = 640  # 80 ms of mu-law 8 kHz, like Gradium's telephony chunks
 
 
+def speech_for(text: str) -> bytes:
+    """Deterministic stand-in audio for ``text``: longer text, more audio."""
+    seed = hashlib.sha256(text.encode()).digest()
+    return (seed * (len(text) * 4 // len(seed) + 1))[: max(320, len(text) * 40)]
+
+
 @dataclass
 class FakeGradium:
-    """Records every request; TTS returns deterministic audio, STT returns what you tell it."""
+    """Records every request. TTS returns ``speech_for(text)``; live STT replies come from
+    ``live``, called after each 80 ms audio chunk with the number of chunks received."""
 
     tts_requests: list[dict[str, Any]] = field(default_factory=list)
     stt_requests: list[dict[str, Any]] = field(default_factory=list)
-    spoken: dict[str, str] = field(default_factory=dict)  # sha of audio -> text it encodes
-    transcribe: Callable[[bytes, str], str] | None = None
     fail_voices: set[str] = field(default_factory=set)
+    live: Callable[[int], list[dict[str, Any]]] | None = None
     server: Server | None = None
 
     @property
@@ -36,9 +41,6 @@ class FakeGradium:
         assert self.server is not None
         port = next(iter(self.server.sockets)).getsockname()[1]
         return GradiumConfig(api_key=API_KEY, host=f"127.0.0.1:{port}", secure=False, timeout_s=5)
-
-    def remember(self, audio: bytes, text: str) -> None:
-        self.spoken[hashlib.sha256(audio).hexdigest()] = text
 
     def _check_key(self, connection: ServerConnection, request: Request) -> Response | None:
         if request.headers.get("x-api-key") != API_KEY:
@@ -70,31 +72,24 @@ class FakeGradium:
                 break
         text = " ".join(texts)
         self.tts_requests.append({**setup, "text": text})
-        pcm = speech_for(text)
-        self.remember(pcm, text)
-        for i in range(0, len(pcm), CHUNK):
-            chunk = base64.b64encode(pcm[i : i + CHUNK]).decode()
+        audio = speech_for(text)
+        for i in range(0, len(audio), CHUNK):
+            chunk = base64.b64encode(audio[i : i + CHUNK]).decode()
             await ws.send(json.dumps({"type": "audio", "audio": chunk}))
         await ws.send(json.dumps({"type": "end_of_stream"}))
 
     async def _stt(self, ws: ServerConnection, setup: dict[str, Any]) -> None:
+        self.stt_requests.append(setup)
         await ws.send(json.dumps({"type": "ready", "request_id": "r2", "sample_rate": 24000}))
-        received = bytearray()
+        chunks = 0
         async for raw in ws:
             msg = json.loads(raw)
-            if msg["type"] == "audio":
-                received += base64.b64decode(msg["audio"])
-            elif msg["type"] == "end_of_stream":
+            if msg["type"] == "end_of_stream":
                 break
-        self.stt_requests.append({**setup, "bytes": len(received)})
-        language = setup.get("json_config", {}).get("language", "any")
-        if self.transcribe is not None:
-            text = self.transcribe(bytes(received), language)
-        else:
-            text = self.spoken.get(hashlib.sha256(bytes(received)).hexdigest(), "")
-        for i, word in enumerate(text.split()):
-            await ws.send(json.dumps({"type": "text", "text": word, "start_s": i * 0.3}))
-            await ws.send(json.dumps({"type": "end_text", "stop_s": i * 0.3 + 0.25}))
+            if msg["type"] == "audio":
+                chunks += 1
+                for reply in self.live(chunks) if self.live else []:
+                    await ws.send(json.dumps(reply))
         await ws.send(json.dumps({"type": "end_of_stream"}))
 
     async def start(self) -> FakeGradium:

@@ -1,11 +1,11 @@
 """Clients for Gradium's hosted speech API (https://docs.gradium.ai).
 
-callprobe uses Gradium twice on every call: TTS turns scenario text into a native-sounding
-caller, and STT turns the agent's replies back into text so they can be scored.
+On every call Gradium is the agent's ears (live STT, with an end-of-turn signal) and its voice
+(streaming TTS in the call's language).
 """
 
 from callprobe.gradium.client import GradiumConfig, GradiumError
-from callprobe.gradium.stt import Transcript, Word, transcribe
-from callprobe.gradium.tts import synthesize
+from callprobe.gradium.stt import Listener
+from callprobe.gradium.tts import SpeechPool, SpeechStream
 
-__all__ = ["GradiumConfig", "GradiumError", "Transcript", "Word", "synthesize", "transcribe"]
+__all__ = ["GradiumConfig", "GradiumError", "Listener", "SpeechPool", "SpeechStream"]
