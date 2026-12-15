@@ -34,13 +34,14 @@ src/callprobe/
   gradium/        client.py (session), stt.py (Listener), tts.py (SpeechStream, SpeechPool), voices.py
   languages.py    the 15 Gradium languages and default voices
   audio.py        mu-law frame constants
+  recording.py    Recorder (both sides on the caller's clock) and RecordingStore (recordings/)
   settings.py     .env loading and the list of what is missing
   tunnel.py       Cloudflare quick tunnel
   cli.py          `callprobe [--tunnel]`
   web/server.py   FastAPI: page, /api/*, Vobiz callbacks under /vobiz/*
   web/static/     plain HTML, CSS and JS (no build step)
 tests/            pytest; fakes for Vobiz, Gradium (tests/fakes/gradium.py) and Claude
-docs/             architecture.md, images/
+docs/             architecture.md, media/ (the README GIFs)
 ```
 
 ## Conventions
@@ -58,6 +59,9 @@ docs/             architecture.md, images/
 
 ## Secrets and safety
 
+- Recordings stay on this computer: `/api/recordings*` is local-only like the rest of the page's
+  API, ids are checked against a fixed pattern before any file is touched, and a recording keeps
+  only the last four digits of the number called. Never add a public route to them.
 - `GRADIUM_API_KEY`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` (or an `ant auth login` profile), `VOBIZ_AUTH_ID`,
   `VOBIZ_AUTH_TOKEN`, `VOBIZ_FROM_NUMBER`. Read from the environment or `.env`; never log them,
   never send them to the page, never commit `.env`.

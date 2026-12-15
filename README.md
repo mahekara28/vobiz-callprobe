@@ -218,6 +218,18 @@ pick-up to the agent's first words. With Gemini, callprobe uses `gemini-2.5-flas
 thinking off (`GEMINI_MODEL` overrides); with Claude, `claude-opus-5-5` at low effort
 (`CALLPROBE_MODEL` overrides). Switch brains and compare the **think** column.
 
+## Recordings
+
+Every call is saved on your computer, in `recordings/`: a WAV file with both voices and a JSON
+file with the transcript and each reply's timing. The page lists them under **Recent calls**,
+where you can play one back, read its transcript, download it or delete it. If you talk over
+the agent, the audio Vobiz never played is left out, so the file sounds like the call did.
+
+| Setting | Default | |
+|---|---|---|
+| `CALLPROBE_RECORD` | `1` | `0` records nothing |
+| `CALLPROBE_RECORDINGS` | `recordings` | where the files go |
+
 ## Safety and cost
 
 - The tunnel makes your computer reachable from the internet, and the page can place billed
@@ -228,12 +240,15 @@ thinking off (`GEMINI_MODEL` overrides); with Claude, `claude-opus-5-5` at low e
   tokens. A call holds two Gradium TTS sessions (one speaking, one kept ready), which is the
   free plan's limit.
 - Keys stay in `.env` (git-ignored) and are never sent to the page or written to logs.
+- Recordings never leave your computer: they are served only on `127.0.0.1`, and keep only the
+  last four digits of the number called. Let anyone you call know that the call is recorded.
 
 ## Project layout
 
 ```
 src/callprobe/
   vobiz.py        place a call; the <Stream> answer document
+  recording.py    both sides of a call on one clock, saved as WAV + transcript
   call.py         one live call: turn taking, barge-in, timing
   brain.py        the Brain protocol, Claude (streamed, server-side fallbacks), picking one
   gemini.py       Gemini over its REST streaming API (the free brain)
