@@ -114,6 +114,25 @@ class Session:
             raise GradiumError(str(msg.get("message", "unknown error")), msg.get("code"))
         return msg
 
+    async def stream(self) -> AsyncIterator[dict[str, Any]]:
+        """Yield server messages until ``end_of_stream`` or the socket closes, with no deadline.
+
+        For sessions that last as long as a phone call."""
+        while True:
+            try:
+                msg = await self._recv()
+            except GradiumError as exc:
+                if isinstance(exc.__cause__, ConnectionClosed):
+                    return
+                raise
+            if msg.get("type") == "end_of_stream":
+                return
+            yield msg
+
+    async def close(self) -> None:
+        if self._ws is not None:
+            await self._ws.close()
+
     async def messages(self) -> AsyncIterator[dict[str, Any]]:
         """Yield server messages until ``end_of_stream``, within the configured timeout."""
         loop = asyncio.get_running_loop()

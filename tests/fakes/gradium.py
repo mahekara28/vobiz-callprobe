@@ -29,6 +29,8 @@ class FakeGradium:
     spoken: dict[str, str] = field(default_factory=dict)  # sha of audio -> text it encodes
     transcribe: Callable[[bytes, str], str] | None = None
     fail_voices: set[str] = field(default_factory=set)
+    # live STT: called after each 80 ms audio chunk with the chunk count; returns replies to send
+    live: Callable[[int], list[dict[str, Any]]] | None = None
     server: Server | None = None
 
     @property
@@ -80,10 +82,15 @@ class FakeGradium:
     async def _stt(self, ws: ServerConnection, setup: dict[str, Any]) -> None:
         await ws.send(json.dumps({"type": "ready", "request_id": "r2", "sample_rate": 24000}))
         received = bytearray()
+        chunks = 0
         async for raw in ws:
             msg = json.loads(raw)
             if msg["type"] == "audio":
                 received += base64.b64decode(msg["audio"])
+                chunks += 1
+                if self.live is not None:
+                    for reply in self.live(chunks):
+                        await ws.send(json.dumps(reply))
             elif msg["type"] == "end_of_stream":
                 break
         self.stt_requests.append({**setup, "bytes": len(received)})
