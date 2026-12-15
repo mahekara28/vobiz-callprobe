@@ -69,5 +69,5 @@ The first release: test a Vobiz voice agent in the 15 languages Gradium speaks.
   protocol-faithful fakes and the demo agent.
 - Scenario text is reviewed by a native speaker only in English.
 
-[0.2.0]: https://github.com/mahekara28/callprobe/releases/tag/v0.2.0
-[0.1.0]: https://github.com/mahekara28/callprobe/releases/tag/v0.1.0
+[0.2.0]: https://github.com/mahekara28/vobiz-callprobe/releases/tag/v0.2.0
+[0.1.0]: https://github.com/mahekara28/vobiz-callprobe/releases/tag/v0.1.0

@@ -8,7 +8,7 @@ Type your number, pick one of the 15 languages [Gradium](https://gradium.ai) spe
 Your phone rings through [Vobiz](https://vobiz.ai). The agent talks to you with a Gradium voice
 and Gemini (free) or Claude as its brain, and the page shows how fast it answered every turn.
 
-[![CI](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/mahekara28/callprobe/actions/workflows/ci.yml)
+[![CI](https://github.com/mahekara28/vobiz-callprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/mahekara28/vobiz-callprobe/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-E83C00)
 ![Languages](https://img.shields.io/badge/languages-15-E83C00)
 ![License](https://img.shields.io/badge/license-MIT-17130F)
@@ -32,7 +32,7 @@ You need Python 3.10+, accounts at Gradium, Vobiz and Google AI Studio (or Anthr
 for a free tunnel.
 
 ```bash
-git clone https://github.com/mahekara28/callprobe && cd callprobe
+git clone https://github.com/mahekara28/vobiz-callprobe && cd vobiz-callprobe
 make install                 # .venv with callprobe and dev tools
 cp .env.example .env         # fill in the keys below
 brew install cloudflared     # or see Cloudflare's downloads page
