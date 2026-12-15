@@ -36,7 +36,7 @@ git clone https://github.com/mahekara28/callprobe && cd callprobe
 make install                 # .venv with callprobe and dev tools
 cp .env.example .env         # fill in the keys below
 brew install cloudflared     # or see Cloudflare's downloads page
-.venv/bin/callprobe --tunnel # opens http://127.0.0.1:8787
+make run                     # opens http://127.0.0.1:8787
 ```
 
 | Setting | Where to get it |
