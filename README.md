@@ -1,29 +1,63 @@
 <div align="center">
 
-# vobiz-callprobe
+<h1>vobiz-callprobe</h1>
 
-**Get a phone call from an AI agent, in your language.**
+<p><b>Get a phone call from an AI agent, in your language.</b></p>
 
-Type your number, pick one of the 15 languages [Gradium](https://gradium.ai) speaks, pick a job.
-Your phone rings through [Vobiz](https://vobiz.ai). The agent talks to you with a Gradium voice
-and Gemini (free) or Claude as its brain, and the page shows how fast it answered every turn.
+<p>Type your number, pick one of the 15 languages <a href="https://gradium.ai">Gradium</a> speaks, pick a job.<br>
+Your phone rings through <a href="https://vobiz.ai">Vobiz</a>, an AI agent talks to you,<br>
+and the page shows how fast it answered every turn.</p>
 
-[![CI](https://github.com/mahekara28/vobiz-callprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/mahekara28/vobiz-callprobe/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-E83C00)
-![Languages](https://img.shields.io/badge/languages-15-E83C00)
-![License](https://img.shields.io/badge/license-MIT-17130F)
+[![CI](https://img.shields.io/github/actions/workflow/status/mahekara28/vobiz-callprobe/ci.yml?branch=main&style=flat-square&label=CI&labelColor=17130F&color=E83C00)](https://github.com/mahekara28/vobiz-callprobe/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-E83C00?style=flat-square&labelColor=17130F)
+![Languages](https://img.shields.io/badge/languages-15-E86A00?style=flat-square&labelColor=17130F)
+![License](https://img.shields.io/badge/license-MIT-F5EEEA?style=flat-square&labelColor=17130F)
 
-<img src="docs/images/live-call.png" alt="vobiz-callprobe: a live call in Hindi: the transcript, and the time each reply took" width="560">
+<p>
+  <a href="#run-it"><b>Run it</b></a> &nbsp;·&nbsp;
+  <a href="#how-it-works"><b>How it works</b></a> &nbsp;·&nbsp;
+  <a href="#what-the-numbers-mean"><b>The numbers</b></a> &nbsp;·&nbsp;
+  <a href="#develop"><b>Develop</b></a>
+</p>
+
+<img src="docs/media/make-a-call.gif" alt="The vobiz-callprobe page: pick Hindi and Book a table, press Call me, and the page starts ringing your phone" width="780">
 
 </div>
+
+<br>
+
+## See it in action
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/media/live-call.gif" alt="A real call in Hindi: Mahek on the phone, the conversation appearing word by word">
+      <p><b>A real call, in Hindi.</b> The agent books a table for four, and every line appears as it is spoken. <sub>From the demo video; the transcript panel there is re-created from the call audio.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/every-reply.gif" alt="The live transcript with per-reply timing, and one reply broken into hear, think and speak">
+      <p><b>Every reply, timed.</b> 2.6 s from the moment you stop talking to the agent's first word: 1.3 s hear, 0.9 s think, 0.4 s speak. Measured on a real call.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/media/built-for-you.gif" alt="Six cards: places the call, streams the audio, hears and speaks, takes turns, writes the replies, times every reply">
+      <p><b>The whole pipeline is already built.</b> Call placement, two-way audio, streaming speech, turn-taking with barge-in, replies and timing.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/media/languages.gif" alt="The 15 languages, and the Hindi agent using the feminine सकती हूँ rather than सकता हूँ">
+      <p><b>15 languages, spoken properly.</b> A female voice talks about itself in the feminine, so the Hindi agent says <i>सकती हूँ</i>, never <i>सकता हूँ</i>.</p>
+    </td>
+  </tr>
+</table>
 
 ## Why
 
 A voice agent that sounds great in an English demo can fall apart on a real phone line in Hindi
 or Arabic: it answers too slowly, mangles a number, or talks over the caller. The only way to
-know is to call it. vobiz-callprobe makes that a 30-second job: one form, one button, a real call, and
-the timing of every reply broken into **hearing**, **thinking** and **speaking**, so you can see
-where the seconds go.
+know is to call it. vobiz-callprobe makes that a 30-second job: one form, one button, a real
+call, and the timing of every reply broken into **hearing**, **thinking** and **speaking**, so you
+can see where the seconds go.
 
 ## Run it
 
@@ -49,10 +83,14 @@ make run                     # opens http://127.0.0.1:8787
 
 If anything is missing, the page lists it instead of the form.
 
-Everything but the phone call can be free: Gradium and Gemini both have free tiers, and the
-tunnel is free. A new Vobiz account comes with ₹25 of credit and a shared trial number.
+> [!TIP]
+> Everything but the phone call can be free: Gradium and Gemini both have free tiers, and the
+> tunnel is free. A new Vobiz account comes with ₹25 of credit and a shared trial number.
 
-### Setting up Vobiz, step by step
+<details>
+<summary><b>Setting up Vobiz, step by step</b></summary>
+
+<br>
 
 A new Vobiz account is an empty phone line: nothing happens until you give it a number to call
 from. callprobe does the rest.
@@ -62,6 +100,8 @@ from. callprobe does the rest.
 3. **Voice → Voice Applications → Overview**: copy the **Auth ID** and **Auth Token**.
 4. Put all three in `.env`. You do **not** need to create a Voice Application or set an answer
    URL: callprobe passes its own answer URL with every call it places.
+
+</details>
 
 ## How it works
 
@@ -75,7 +115,7 @@ flowchart LR
     subgraph cp["callprobe (your computer)"]
         page["Page<br/>form + live transcript"]
         server["Server"]
-        call["LiveCall"]
+        lc["LiveCall"]
     end
     subgraph gradium["Gradium"]
         stt["STT<br/>words + end of turn"]
@@ -87,14 +127,14 @@ flowchart LR
     server -- "POST /Call/" --> api
     api -- "rings" --> you
     you <--> line
-    line -- "answer URL, then<br/>&lt;Stream&gt; WebSocket" --> call
-    call -- "caller audio" --> stt
-    stt -- "words, pause" --> call
-    call -- "conversation" --> claude
+    line -- "answer URL, then<br/>Stream WebSocket" --> lc
+    lc -- "caller audio" --> stt
+    stt -- "words, pause" --> lc
+    lc -- "conversation" --> claude
     claude -- "reply, streamed" --> tts
-    tts -- "audio, streamed" --> call
-    call -- "playAudio" --> line
-    call -- "transcript + timing" --> page
+    tts -- "audio, streamed" --> lc
+    lc -- "playAudio" --> line
+    lc -- "transcript + timing" --> page
 
     classDef vz fill:#E83C00,stroke:#B02E00,color:#FFFFFF
     classDef gr fill:#1A0F09,stroke:#FF7A3D,color:#F5EEEA
@@ -102,7 +142,7 @@ flowchart LR
     classDef ext fill:#F5EEEA,stroke:#726863,color:#17130F
     class api,line vz
     class stt,tts gr
-    class page,server,call me
+    class page,server,lc me
     class you,claude ext
 ```
 
@@ -118,6 +158,15 @@ flowchart LR
    is streamed into Gradium's text-to-speech as it is written, and Gradium's audio is relayed to
    Vobiz as it arrives, so you hear the first words before the reply is finished.
 5. **Show.** Every turn goes to the page as it happens, with its timing.
+
+The answer document callprobe hands Vobiz is all it takes to get the call's audio:
+
+```xml
+<Response>
+  <Stream bidirectional="true" audioTrack="inbound" keepCallAlive="true"
+          contentType="audio/x-mulaw;rate=8000">wss://<tunnel>/vobiz/media/<call></Stream>
+</Response>
+```
 
 Gradium speaks and hears `ulaw_8000`, the exact format a Vobiz line carries, so audio is never
 resampled anywhere.
@@ -175,8 +224,9 @@ thinking off (`GEMINI_MODEL` overrides); with Claude, `claude-opus-5-5` at low e
   calls. Requests that come through the tunnel can reach only Vobiz's three callback URLs, each
   behind a random 128-bit call id; the page and its API answer only on `127.0.0.1`.
 - One call at a time, and every call ends after 5 minutes.
-- Each call costs Vobiz minutes and, beyond their free tiers, Gradium characters and model tokens. A call holds two Gradium
-  TTS sessions (one speaking, one kept ready), which is the free plan's limit.
+- Each call costs Vobiz minutes and, beyond their free tiers, Gradium characters and model
+  tokens. A call holds two Gradium TTS sessions (one speaking, one kept ready), which is the
+  free plan's limit.
 - Keys stay in `.env` (git-ignored) and are never sent to the page or written to logs.
 
 ## Project layout
