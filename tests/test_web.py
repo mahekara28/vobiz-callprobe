@@ -7,6 +7,7 @@ from starlette.websockets import WebSocketDisconnect
 from callprobe import __version__
 from callprobe.gradium.client import GradiumConfig
 from callprobe.gradium.voices import Voice
+from callprobe.recording import RecordingStore
 from callprobe.settings import Missing, Settings
 from callprobe.vobiz import VobizConfig, VobizError
 from callprobe.web.server import create_app
@@ -210,3 +211,108 @@ def test_the_call_prompt_follows_the_voice_gender():
     (room,) = rooms
     assert room.voice_id == "v-hi"
     assert "मैं कर सकती हूँ" in room.system
+
+
+class RecordedCall:
+    def __init__(self, room):
+        self.room = room
+
+    async def run(self):
+        self.room.publish({"type": "answered"})
+        self.room.recorder.hear(b"\xff" * 8000)
+        self.room.recorder.speak(b"\x80" * 4000)
+        self.room.publish(
+            {"type": "agent", "turn": 1, "text": "नमस्ते", "greeting": True, "total_ms": 1400}
+        )
+        self.room.publish({"type": "caller", "text": "जी"})
+        self.room.publish(
+            {
+                "type": "agent",
+                "turn": 2,
+                "text": "बताइए",
+                "greeting": False,
+                "hear_ms": 1300,
+                "think_ms": 900,
+                "speak_ms": 400,
+                "total_ms": 2600,
+            }
+        )
+
+
+def recording_client(tmp_path, record=True):
+    async def dial(config, to, answer_url, hangup_url):
+        return "req-1"
+
+    async def voice_for(code):
+        return Voice(f"voice-{code}", "Brittany", code, ("gender=female",))
+
+    store = RecordingStore(tmp_path / "recordings") if record else None
+    app = create_app(
+        READY,
+        dial=dial,
+        make_call=lambda room, ws, s: RecordedCall(room),
+        voice_for=voice_for,
+        recordings=store,
+    )
+    return TestClient(app)
+
+
+def test_a_call_is_recorded_and_can_be_played_and_deleted(tmp_path):
+    client = recording_client(tmp_path)
+    assert client.get("/api/recordings").json()["recordings"] == []
+    call_id = client.post("/api/calls", json=BODY).json()["id"]
+    with client.websocket_connect(f"/vobiz/media/{call_id}"):
+        pass
+
+    listing = client.get("/api/recordings").json()
+    assert listing["enabled"] is True
+    [rec] = listing["recordings"]
+    assert rec["id"].endswith(call_id[:8])
+    assert rec["agent"] == "Book a table" and rec["language"] == "hi"
+    assert rec["to"] == "…3210"  # never the full number
+    assert rec["duration_s"] == 1.5 and rec["avg_ms"] == 2600
+
+    detail = client.get(f"/api/recordings/{rec['id']}").json()
+    assert [t["who"] for t in detail["transcript"]] == ["agent", "caller", "agent"]
+    assert detail["transcript"][2]["think_ms"] == 900
+
+    audio = client.get(f"/api/recordings/{rec['id']}/audio")
+    assert audio.status_code == 200 and audio.headers["content-type"] == "audio/wav"
+    assert audio.content[:4] == b"RIFF" and len(audio.content) == 44 + 12000 * 2
+
+    assert client.delete(f"/api/recordings/{rec['id']}").status_code == 204
+    assert client.get("/api/recordings").json()["recordings"] == []
+    assert client.get(f"/api/recordings/{rec['id']}/audio").status_code == 404
+
+
+def test_recordings_are_not_reachable_through_the_tunnel(tmp_path):
+    client = recording_client(tmp_path)
+    proxied = {"cf-ray": "abc"}
+    assert client.get("/api/recordings", headers=proxied).status_code == 404
+    assert (
+        client.get("/api/recordings/20261215-150937-d0eda68a/audio", headers=proxied).status_code
+        == 404
+    )
+    assert (
+        client.delete("/api/recordings/20261215-150937-d0eda68a", headers=proxied).status_code
+        == 404
+    )
+
+
+def test_bad_recording_ids_are_refused(tmp_path):
+    client = recording_client(tmp_path)
+    for bad in ("..%2F..%2F.env", "nope", "20261215-150937-d0eda68a.json"):
+        assert client.get(f"/api/recordings/{bad}/audio").status_code == 404
+
+
+def test_with_recording_off_nothing_is_saved(tmp_path):
+    client = recording_client(tmp_path, record=False)
+    call_id = client.post("/api/calls", json=BODY).json()["id"]
+    with client.websocket_connect(f"/vobiz/media/{call_id}"):
+        pass
+    assert client.get("/api/recordings").json() == {
+        "enabled": False,
+        "folder": "",
+        "recordings": [],
+    }
+    assert not (tmp_path / "recordings").exists()

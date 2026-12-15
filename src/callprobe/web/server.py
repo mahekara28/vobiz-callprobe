@@ -5,6 +5,10 @@ Routes for the page (local only)
     GET   /api/setup                languages, agents, and what is still missing to make calls
     POST  /api/calls                ring a phone: {to, language, agent, instructions}
     GET   /api/calls/{id}/events    the call as it happens (server-sent events)
+    GET   /api/recordings           recent calls recorded on this computer, newest first
+    GET   /api/recordings/{id}      one recording's details and transcript
+    GET   /api/recordings/{id}/audio  its WAV file
+    DELETE /api/recordings/{id}     delete it
 
 Routes for Vobiz (public, through the tunnel)
     POST  /vobiz/answer/{id}        the phone was picked up: reply with a <Stream> document
@@ -13,7 +17,8 @@ Routes for Vobiz (public, through the tunnel)
 
 The tunnel makes this server reachable from the internet, and the page can place billed calls.
 So any request that arrived through a proxy (it carries ``cf-ray`` or ``x-forwarded-for``) may
-reach only ``/vobiz/*``. The call id in those URLs is a random 128-bit token.
+reach only ``/vobiz/*``. The call id in those URLs is a random 128-bit token. Recordings are
+served only to this computer, like the rest of the page's API.
 """
 
 from __future__ import annotations
@@ -23,12 +28,13 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from importlib import resources
 from typing import Any, Protocol
 from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -39,6 +45,7 @@ from callprobe.gradium import voices
 from callprobe.gradium.client import GradiumError
 from callprobe.gradium.stt import Listener
 from callprobe.gradium.tts import SpeechPool
+from callprobe.recording import Recorder, RecordingStore
 from callprobe.settings import Settings
 from callprobe.tunnel import is_public
 from callprobe.vobiz import VobizConfig, VobizError, normalize_number, place_call, stream_document
@@ -61,10 +68,44 @@ class Room:
     language: languages.Language
     voice_id: str
     system: str
+    agent: str = ""
+    to_tail: str = ""  # last four digits only: recordings never store the full number
+    started: datetime = field(default_factory=datetime.now)
+    recorder: Recorder = field(default_factory=Recorder)
     events: list[dict[str, Any]] = field(default_factory=list)
     listeners: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     streamed: bool = False
     ended: bool = False
+
+    @property
+    def recording_id(self) -> str:
+        return f"{self.started:%Y%m%d-%H%M%S}-{self.id[:8]}"
+
+    def summary(self) -> dict[str, Any]:
+        """What a recording keeps besides the audio: the call's setup and its transcript."""
+        transcript: list[dict[str, Any]] = []
+        for e in self.events:
+            if e["type"] == "caller":
+                transcript.append({"who": "caller", "text": e["text"]})
+            elif e["type"] == "agent" and e.get("text"):
+                timing = {k: e.get(k) for k in ("hear_ms", "think_ms", "speak_ms", "total_ms")}
+                transcript.append(
+                    {"who": "agent", "text": e["text"], "greeting": e["greeting"], **timing}
+                )
+        replies = [
+            t["total_ms"]
+            for t in transcript
+            if t["who"] == "agent" and not t["greeting"] and t["total_ms"] is not None
+        ]
+        return {
+            "started": self.started.isoformat(timespec="seconds"),
+            "language": self.language.code,
+            "language_name": self.language.native,
+            "agent": self.agent,
+            "to": f"…{self.to_tail}" if self.to_tail else "",
+            "avg_ms": round(sum(replies) / len(replies)) if replies else None,
+            "transcript": transcript,
+        }
 
     def publish(self, event: dict[str, Any]) -> None:
         if self.ended:
@@ -96,6 +137,7 @@ def live_call(room: Room, websocket: WebSocket, settings: Settings) -> Runnable:
         voice=SpeechPool(settings.gradium, room.voice_id),
         brain=brain.make(settings.brain, room.system),
         emit=room.publish,
+        recorder=room.recorder,
     )
 
 
@@ -110,6 +152,7 @@ def create_app(
     make_call: CallFactory = live_call,
     voice_for: Callable[[str], Awaitable[voices.Voice]] | None = None,
     public_check: Callable[[str], Awaitable[bool]] = is_public,
+    recordings: RecordingStore | None = None,
 ) -> FastAPI:
     app = FastAPI(title="vobiz-callprobe", version=__version__, docs_url=None, redoc_url=None)
     rooms: dict[str, Room] = {}
@@ -178,7 +221,8 @@ def create_app(
             raise HTTPException(502, f"Gradium: {exc}") from exc
 
         system = system_prompt(instructions, language, voice.gender)
-        room = Room(uuid.uuid4().hex, language, voice.uid, system)
+        title = next((a.title for a in AGENTS if a.id == body.agent), "Your own")
+        room = Room(uuid.uuid4().hex, language, voice.uid, system, title, to[-4:])
         rooms[room.id] = room
         room.publish({"type": "dialing", "language": language.code})
         base = settings.public_url
@@ -225,6 +269,46 @@ def create_app(
             stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
         )
 
+    # ---- recordings (local only, like everything outside /vobiz/) ----------------------------
+
+    @app.get("/api/recordings")
+    def list_recordings() -> dict[str, Any]:
+        if recordings is None:
+            return {"enabled": False, "folder": "", "recordings": []}
+        return {
+            "enabled": True,
+            "folder": str(recordings.folder.resolve()),
+            "recordings": recordings.list(),
+        }
+
+    def _store() -> RecordingStore:
+        if recordings is None:
+            raise HTTPException(404, "recording is turned off")
+        return recordings
+
+    @app.get("/api/recordings/{rec_id}")
+    def get_recording(rec_id: str) -> dict[str, Any]:
+        try:
+            return _store().get(rec_id)
+        except KeyError as exc:
+            raise HTTPException(404, "no such recording") from exc
+
+    @app.get("/api/recordings/{rec_id}/audio")
+    def recording_audio(rec_id: str) -> FileResponse:
+        try:
+            path = _store().audio(rec_id)
+        except KeyError as exc:
+            raise HTTPException(404, "no such recording") from exc
+        return FileResponse(path, media_type="audio/wav", filename=f"callprobe-{rec_id}.wav")
+
+    @app.delete("/api/recordings/{rec_id}", status_code=204)
+    def delete_recording(rec_id: str) -> Response:
+        try:
+            _store().delete(rec_id)
+        except KeyError as exc:
+            raise HTTPException(404, "no such recording") from exc
+        return Response(status_code=204)
+
     # ---- Vobiz callbacks ---------------------------------------------------------------------
 
     @app.api_route("/vobiz/answer/{call_id}", methods=["GET", "POST"])
@@ -251,6 +335,11 @@ def create_app(
         finally:
             if not room.ended:
                 room.end("completed")
+            if recordings is not None and room.recorder.samples:
+                # mixing a few minutes of audio takes a moment: keep it off the event loop
+                await asyncio.to_thread(
+                    recordings.save, room.recording_id, room.recorder, room.summary()
+                )
 
     @app.post("/vobiz/hangup/{call_id}")
     async def hangup(call_id: str, request: Request) -> Response:

@@ -12,6 +12,7 @@ import webbrowser
 from pathlib import Path
 
 from callprobe import __version__
+from callprobe.recording import RecordingStore
 from callprobe.settings import Settings, load_dotenv
 from callprobe.tunnel import Tunnel, TunnelError
 from callprobe.tunnel import start as start_tunnel
@@ -44,8 +45,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"Tunnel: {tunnel.url}", flush=True)
     settings = Settings.from_env(public_url=tunnel.url if tunnel else "")
+    recordings = RecordingStore.from_env()
     page = f"http://127.0.0.1:{args.port}"
     print(f"vobiz-callprobe {__version__} on {page}", flush=True)
+    if recordings is not None:
+        print(f"Recording calls to {recordings.folder.resolve()}", flush=True)
     for item in settings.problems:
         print(f"  missing {item.name}: {item.how}", flush=True)
     try:
@@ -55,7 +59,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if not args.no_browser:
             webbrowser.open(page)
-        uvicorn.run(create_app(settings), host="127.0.0.1", port=args.port, log_level="warning")
+        uvicorn.run(
+            create_app(settings, recordings=recordings),
+            host="127.0.0.1",
+            port=args.port,
+            log_level="warning",
+        )
     except KeyboardInterrupt:
         pass
     finally:
