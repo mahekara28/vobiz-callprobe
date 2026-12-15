@@ -19,7 +19,7 @@ from callprobe.tunnel import start as start_tunnel
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="callprobe",
+        prog="vobiz-callprobe",
         description="Get a phone call from an AI voice agent in any of Gradium's 15 languages.",
     )
     parser.add_argument("--port", type=int, default=8787, help="port for the page (8787)")
@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--tunnel", action="store_true", help="open a Cloudflare quick tunnel for Vobiz"
     )
     parser.add_argument("--no-browser", action="store_true", help="do not open the page")
-    parser.add_argument("--version", action="version", version=f"callprobe {__version__}")
+    parser.add_argument("--version", action="version", version=f"vobiz-callprobe {__version__}")
     return parser
 
 
@@ -36,18 +36,18 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(Path(".env"))
     tunnel: Tunnel | None = None
     if args.tunnel:
-        print("Opening a tunnel so Vobiz can reach this computer…", flush=True)
+        print("Opening a tunnel so Vobiz can reach this computer (up to a minute)…", flush=True)
         try:
             tunnel = start_tunnel(args.port)
         except TunnelError as exc:
             print(f"callprobe: {exc}", file=sys.stderr)
             return 2
-        print(f"Tunnel: {tunnel.url}")
+        print(f"Tunnel: {tunnel.url}", flush=True)
     settings = Settings.from_env(public_url=tunnel.url if tunnel else "")
     page = f"http://127.0.0.1:{args.port}"
-    print(f"callprobe {__version__} on {page}")
+    print(f"vobiz-callprobe {__version__} on {page}", flush=True)
     for item in settings.problems:
-        print(f"  missing {item.name}: {item.how}")
+        print(f"  missing {item.name}: {item.how}", flush=True)
     try:
         import uvicorn
 

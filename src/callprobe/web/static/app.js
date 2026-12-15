@@ -2,7 +2,16 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { agent: "restaurant", custom: "custom", started: 0, timer: 0, source: null, turns: [] };
+const state = {
+  agent: "restaurant",
+  custom: "custom",
+  started: 0,
+  timer: 0,
+  source: null,
+  turns: [],
+  languages: [],
+  rotation: 0,
+};
 
 const CAUSES = {
   NORMAL_CLEARING: "Call ended",
@@ -18,18 +27,30 @@ function seconds(ms) {
   return ms == null ? "–" : (ms / 1000).toFixed(1) + " s";
 }
 
-function rotateHeadline(languages) {
+function showWord(lang) {
   const word = $("word");
+  word.classList.add("out");
+  setTimeout(() => {
+    word.textContent = lang.native;
+    word.lang = lang.code;
+    word.classList.remove("out");
+  }, 250);
+}
+
+function rotateHeadline() {
+  clearInterval(state.rotation);
   let i = 0;
-  setInterval(() => {
-    i = (i + 1) % languages.length;
-    word.classList.add("out");
-    setTimeout(() => {
-      word.textContent = languages[i].native;
-      word.lang = languages[i].code;
-      word.classList.remove("out");
-    }, 250);
+  state.rotation = setInterval(() => {
+    i = (i + 1) % state.languages.length;
+    showWord(state.languages[i]);
   }, 2200);
+}
+
+function pinHeadline(code) {
+  // during a call the headline names the call's language, not a rotating one
+  clearInterval(state.rotation);
+  const lang = state.languages.find((l) => l.code === code);
+  if (lang) showWord(lang);
 }
 
 function renderAgents(agents) {
@@ -59,7 +80,7 @@ function pickAgent(id) {
 async function load() {
   const setup = await (await fetch("/api/setup")).json();
   state.custom = setup.custom;
-  if (setup.brain) $("stack").textContent = `Vobiz · Gradium · ${setup.brain === "gemini" ? "Gemini" : "Claude"}`;
+  state.languages = setup.languages;
   const select = $("language");
   for (const l of setup.languages) {
     const o = document.createElement("option");
@@ -70,7 +91,7 @@ async function load() {
   select.value = localStorage.getItem("callprobe.language") || "hi";
   $("to").value = localStorage.getItem("callprobe.to") || "";
   renderAgents(setup.agents);
-  rotateHeadline(setup.languages);
+  rotateHeadline();
   if (!setup.ready) {
     $("setup").hidden = false;
     $("call").disabled = true;
@@ -118,14 +139,25 @@ async function call(event) {
 
 // ---- the live call --------------------------------------------------------------------------
 
+// The transcript scrolls inside its own frame. New lines keep it pinned to the bottom, unless
+// you have scrolled up to read something: then it stays where you are.
+function follow(change) {
+  const box = $("transcript");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const result = change();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+  return result;
+}
+
 function line(kind, text) {
-  const li = document.createElement("li");
-  li.className = `line ${kind}`;
-  li.dir = "auto";
-  li.textContent = text;
-  $("transcript").appendChild(li);
-  li.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  return li;
+  return follow(() => {
+    const li = document.createElement("li");
+    li.className = `line ${kind}`;
+    li.dir = "auto";
+    li.textContent = text;
+    $("transcript").appendChild(li);
+    return li;
+  });
 }
 
 function setState(text, dot) {
@@ -152,6 +184,8 @@ function summarize() {
 
 function watch(id) {
   history.replaceState(null, "", `?call=${id}`);
+  document.body.classList.add("in-call");
+  window.scrollTo({ top: 0 });
   $("form").hidden = true;
   $("setup").hidden = true;
   $("live").hidden = false;
@@ -169,20 +203,22 @@ function watch(id) {
 
   source.onmessage = (msg) => {
     const e = JSON.parse(msg.data);
-    if (e.type === "answered") {
+    if (e.type === "dialing") {
+      pinHeadline(e.language);
+    } else if (e.type === "answered") {
       setState("Live", "live");
       state.started = Date.now();
       state.timer = setInterval(tick, 500);
     } else if (e.type === "hearing") {
       hearing = hearing || line("caller pending", "");
-      hearing.textContent = e.text;
+      follow(() => (hearing.textContent = e.text));
     } else if (e.type === "caller") {
       if (hearing) hearing.remove();
       hearing = null;
       line("caller", e.text);
     } else if (e.type === "agent_partial") {
       agentLines[e.turn] = agentLines[e.turn] || line("agent", "");
-      agentLines[e.turn].textContent = e.text;
+      follow(() => (agentLines[e.turn].textContent = e.text));
     } else if (e.type === "agent") {
       const li = agentLines[e.turn];
       if (!e.text) {
@@ -196,7 +232,7 @@ function watch(id) {
       t.innerHTML = e.greeting
         ? `<b>${seconds(e.total_ms)}</b><span>from pick-up to first words</span>`
         : `<b>${seconds(e.total_ms)}</b><span>hear ${seconds(e.hear_ms)}</span><span>think ${seconds(e.think_ms)}</span><span>speak ${seconds(e.speak_ms)}</span>`;
-      el.appendChild(t);
+      follow(() => el.appendChild(t));
       state.turns.push(e);
       summarize();
     } else if (e.type === "note" || e.type === "error") {
@@ -219,6 +255,8 @@ function watch(id) {
 
 function reset() {
   history.replaceState(null, "", "/");
+  document.body.classList.remove("in-call");
+  rotateHeadline();
   if (state.source) state.source.close();
   clearInterval(state.timer);
   $("live").hidden = true;

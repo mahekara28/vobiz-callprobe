@@ -14,7 +14,7 @@ install: ## Create .venv and install callprobe with dev tools and git hooks
 	$(BIN)/pre-commit install
 
 run: ## Start the page with a tunnel for Vobiz (needs .env and cloudflared)
-	$(BIN)/callprobe --tunnel
+	PYTHONPATH=src $(BIN)/python -m callprobe --tunnel
 
 lint: ## Lint with ruff
 	$(BIN)/ruff check .

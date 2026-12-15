@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, Protocol
 
-from callprobe.audio import FRAME_BYTES, ULAW_SILENCE
+from callprobe.audio import FRAME_BYTES, SAMPLE_RATE, ULAW_SILENCE
 from callprobe.brain import CALL_CONNECTED, Brain, BrainError, Message
 from callprobe.gradium.client import GradiumError
 from callprobe.gradium.stt import Heard, HeardEnd, ListenEvent, Pause, close_unspaced_gaps
@@ -124,7 +124,12 @@ class LiveCall:
         self.end_of_turn, self.settle_steps, self.max_call_s = end_of_turn, settle_steps, max_call_s
         self.messages: list[Message] = []
         self.stream_id = ""
-        self.audio_t0: float | None = None  # wall time of the first caller audio frame
+        # Wall time at which the caller's audio stream began. Each frame arrives no earlier than
+        # it was spoken, so the earliest of (arrival - position in the stream) is the best
+        # estimate, and a burst of frames read late cannot skew it.
+        self.audio_t0: float | None = None
+        self.audio_bytes = 0
+        self.audio: asyncio.Queue[bytes] = asyncio.Queue()
         self.words: list[str] = []  # the caller's current turn, as heard so far
         self.last_word_end_s: float | None = None
         self.steps_since_word = 0
@@ -139,20 +144,17 @@ class LiveCall:
 
     async def run(self) -> None:
         """Serve the call until Vobiz closes the socket or the time limit is reached."""
+        # Read the call from the first moment: the greeting must not wait for the STT socket,
+        # which opens alongside and catches up on the audio queued meanwhile.
         try:
-            async with self.ears:
-                self.voice.prime()
-                self._spawn(self._listen())
-                try:
-                    await asyncio.wait_for(self._receive(), self.max_call_s)
-                except asyncio.TimeoutError:
-                    self.emit({"type": "note", "text": f"Time limit of {self.max_call_s:.0f} s"})
-                    with suppress(Exception):
-                        await self.socket.close()
-        except GradiumError as exc:
-            self.emit({"type": "error", "text": f"Gradium: {exc}"})
-            with suppress(Exception):
-                await self.socket.close()
+            self.voice.prime()
+            self._spawn(self._hear())
+            try:
+                await asyncio.wait_for(self._receive(), self.max_call_s)
+            except asyncio.TimeoutError:
+                self.emit({"type": "note", "text": f"Time limit of {self.max_call_s:.0f} s"})
+                with suppress(Exception):
+                    await self.socket.close()
         finally:
             for task in list(self._tasks):
                 task.cancel()
@@ -187,15 +189,31 @@ class LiveCall:
                 now = self.clock()
                 self._start(Reply(CALL_CONNECTED, now, now, greeting=True), commit=True)
             elif event == "media":
-                if self.audio_t0 is None:
-                    self.audio_t0 = self.clock()
-                await self.ears.send(base64.b64decode(msg["media"]["payload"]))
+                frame = base64.b64decode(msg["media"]["payload"])
+                origin = self.clock() - self.audio_bytes / SAMPLE_RATE
+                self.audio_t0 = origin if self.audio_t0 is None else min(self.audio_t0, origin)
+                self.audio_bytes += len(frame)
+                self.audio.put_nowait(frame)
             elif event == "clearedAudio" or (
                 event == "playedStream" and msg.get("name") == self.checkpoint
             ):
                 self.speaking = False
 
     # ---- hearing -----------------------------------------------------------------------------
+
+    async def _hear(self) -> None:
+        try:
+            async with self.ears:
+                self._spawn(self._feed())
+                await self._listen()
+        except GradiumError as exc:
+            self.emit({"type": "error", "text": f"Gradium: {exc}"})
+            with suppress(Exception):
+                await self.socket.close()
+
+    async def _feed(self) -> None:
+        while True:
+            await self.ears.send(await self.audio.get())
 
     async def _listen(self) -> None:
         try:
@@ -289,10 +307,14 @@ class LiveCall:
         committed = False
         turn = 0
         mouth: Mouth | None = None
+        mouth_task: asyncio.Task[Mouth] | None = None
         writer: asyncio.Task[None] | None = None
 
-        async def write(mouth: Mouth) -> None:
+        async def write(mouth_task: asyncio.Task[Mouth]) -> None:
+            # The model starts at once; its first words wait here if the TTS socket is not
+            # ready yet, so neither waits for the other to start.
             nonlocal first_text
+            fed = 0
             try:
                 async for piece in self.brain.reply(history):
                     if first_text is None:
@@ -300,10 +322,18 @@ class LiveCall:
                     pieces.append(piece)
                     if committed:
                         self.emit({"type": "agent_partial", "turn": turn, "text": "".join(pieces)})
-                    await mouth.feed(piece)
+                    if mouth_task.done():
+                        ready = mouth_task.result()
+                        while fed < len(pieces):
+                            await ready.feed(pieces[fed])
+                            fed += 1
+                ready = await mouth_task
+                while fed < len(pieces):
+                    await ready.feed(pieces[fed])
+                    fed += 1
             finally:
                 with suppress(Exception):
-                    await mouth.finish()
+                    await (await mouth_task).finish()
 
         async def commit() -> None:
             nonlocal committed, turn
@@ -314,8 +344,9 @@ class LiveCall:
             turn = self.turn
 
         try:
-            mouth = await self.voice.take()
-            writer = asyncio.create_task(write(mouth))
+            mouth_task = asyncio.create_task(self.voice.take())
+            writer = asyncio.create_task(write(mouth_task))
+            mouth = await mouth_task
             pending = b""
             async for chunk in mouth.audio():
                 if not committed:
@@ -328,7 +359,7 @@ class LiveCall:
                     await self._play(frame)
             if pending:
                 await self._play(pending + bytes([ULAW_SILENCE]) * (FRAME_BYTES - len(pending)))
-            await writer  # surfaces a Claude error
+            await writer  # surfaces a model error
             if not committed:
                 await commit()
             self.checkpoint = f"turn-{turn}"
@@ -342,6 +373,8 @@ class LiveCall:
         finally:
             if writer is not None:
                 writer.cancel()
+            if mouth_task is not None and not mouth_task.done():
+                mouth_task.cancel()
             # report the turn before any await: teardown may cancel this task again
             if committed:
                 self._finish(reply, turn, "".join(pieces).strip(), first_text, first_audio)

@@ -365,3 +365,70 @@ async def test_hanging_up_mid_reply_still_reports_the_turn():
     (turn,) = h.of("agent")
     assert turn["text"] == "One two three four five six seven eight."
     assert turn["interrupted"] is False  # the call ended; nobody talked over the agent
+
+
+class SlowEars(FakeEars):
+    async def __aenter__(self):
+        await asyncio.sleep(0.3)  # Gradium's STT socket takes a while to open
+        return self
+
+
+async def test_the_greeting_does_not_wait_for_the_stt_socket():
+    vobiz, ears, emitted = FakeVobiz(), SlowEars(), []
+    call = LiveCall(
+        vobiz, ears=ears, voice=FakeVoice(), brain=FakeBrain("Hi."), emit=emitted.append
+    )
+    task = asyncio.create_task(call.run())
+    vobiz.push(event="start", start={"streamId": "s-1"})
+    vobiz.push(event="media", media={"payload": base64.b64encode(b"\x01" * 160).decode()})
+    await asyncio.sleep(0.1)
+    assert [e["type"] for e in emitted][:2] == ["answered", "agent"]
+    assert len(ears.received) == 0  # STT still connecting
+    await asyncio.sleep(0.35)
+    assert bytes(ears.received) == b"\x01" * 160  # caught up on the queued audio
+    vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_a_late_burst_of_audio_does_not_skew_the_clock():
+    now = [1.0]
+    vobiz = FakeVobiz()
+    call = LiveCall(
+        vobiz,
+        ears=FakeEars(),
+        voice=FakeVoice(),
+        brain=FakeBrain("Hi."),
+        emit=lambda e: None,
+        clock=lambda: now[0],
+    )
+    task = asyncio.create_task(call.run())
+    frame = base64.b64encode(b"\xff" * 160).decode()
+    for _ in range(50):  # one second of audio, all read at t = 1.0
+        vobiz.push(event="media", media={"payload": frame})
+    await asyncio.sleep(0.05)
+    assert call.audio_t0 == pytest.approx(0.02)  # not 1.0: the stream began a second earlier
+    now[0] = 1.02  # then frames arrive in real time
+    vobiz.push(event="media", media={"payload": frame})
+    await asyncio.sleep(0.02)
+    assert call.audio_t0 == pytest.approx(0.02)
+    vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+class SlowVoice(FakeVoice):
+    async def take(self):
+        await asyncio.sleep(0.3)  # a TTS socket that was not ready in advance
+        return FakeMouth(self)
+
+
+async def test_the_model_starts_while_the_voice_socket_opens():
+    h = Harness(FakeBrain("Hello there, Saffron House."), voice=SlowVoice())
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    greeting = h.of("agent")[0]
+    assert greeting["text"] == "Hello there, Saffron House."
+    assert greeting["think_ms"] < 150  # the model did not wait for the socket
+    assert greeting["speak_ms"] >= 250  # the socket wait shows up as speaking time
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)

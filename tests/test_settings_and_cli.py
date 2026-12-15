@@ -1,3 +1,4 @@
+import httpx
 import pytest
 
 from callprobe import cli, tunnel
@@ -113,4 +114,36 @@ def test_cli_reports_a_tunnel_failure(monkeypatch, capsys):
 def test_cli_version(capsys):
     with pytest.raises(SystemExit):
         cli.main(["--version"])
-    assert capsys.readouterr().out.startswith("callprobe ")
+    assert capsys.readouterr().out.startswith("vobiz-callprobe ")
+
+
+def doh(status, answers):
+    def handler(request):
+        assert request.url.params["type"] == "A"
+        return httpx.Response(200, json={"Status": status, "Answer": answers})
+
+    return httpx.MockTransport(handler)
+
+
+URL = "https://brave-lion-42.trycloudflare.com"
+FOUND = [{"name": "brave-lion-42.trycloudflare.com", "type": 1, "data": "104.16.230.132"}]
+
+
+def test_resolves_reads_the_dns_answer():
+    assert tunnel.resolves(URL, client=httpx.Client(transport=doh(0, FOUND)))
+    assert not tunnel.resolves(URL, client=httpx.Client(transport=doh(3, [])))  # NXDOMAIN
+
+
+async def test_is_public_checks_only_quick_tunnels():
+    gone = httpx.AsyncClient(transport=doh(3, []))
+    assert await tunnel.is_public(URL, client=gone) is False
+    assert await tunnel.is_public(URL, client=httpx.AsyncClient(transport=doh(0, FOUND)))
+    assert await tunnel.is_public("https://my.example.com", client=gone)  # your own URL
+
+
+async def test_is_public_does_not_block_when_dns_cannot_be_asked():
+    def broken(request):
+        raise httpx.ConnectError("offline")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(broken))
+    assert await tunnel.is_public(URL, client=client)

@@ -3,6 +3,18 @@
 ``callprobe --tunnel`` starts a Cloudflare quick tunnel (``cloudflared tunnel --url ...``): no
 account, a random ``*.trycloudflare.com`` address, gone when callprobe stops. Install it with
 ``brew install cloudflared`` (macOS) or from Cloudflare's downloads page.
+
+Two things learned on a real call:
+
+- cloudflared prints the address before the name exists in public DNS, and Vobiz rejects a
+  call whose answer URL does not resolve ("answer_url parameter is not valid"). ``start``
+  therefore waits until the name resolves on Cloudflare's public resolver.
+- A quick tunnel can lose its name while cloudflared keeps running. ``is_public`` checks the
+  name again before every call, so the page can say "the tunnel is down" instead of passing
+  on Vobiz's refusal. Both checks use DNS over HTTPS, because this computer's own resolver may
+  cache a miss for minutes.
+
+The tunnel uses cloudflared's HTTP/2 transport, which holds up on networks that throttle QUIC.
 """
 
 from __future__ import annotations
@@ -14,8 +26,12 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from urllib.parse import urlparse
+
+import httpx
 
 TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+DOH_URL = "https://cloudflare-dns.com/dns-query"
 
 
 class TunnelError(RuntimeError):
@@ -41,8 +57,52 @@ def find_url(line: str) -> str | None:
     return match.group(0) if match else None
 
 
-def start(port: int, *, timeout_s: float = 45.0) -> Tunnel:
-    """Start a quick tunnel to ``127.0.0.1:port`` and return once its address is known."""
+def _query(host: str) -> tuple[str, dict[str, str]]:
+    return f"{DOH_URL}?name={host}&type=A", {"accept": "application/dns-json"}
+
+
+def _has_address(answer: object) -> bool:
+    return (
+        isinstance(answer, dict)
+        and answer.get("Status") == 0
+        and any(isinstance(a, dict) and a.get("type") == 1 for a in answer.get("Answer") or [])
+    )
+
+
+def resolves(url: str, *, client: httpx.Client | None = None) -> bool:
+    """Whether ``url``'s host has an address in public DNS (asked over DNS over HTTPS)."""
+    host = urlparse(url).hostname or ""
+    target, headers = _query(host)
+    try:
+        if client is not None:
+            response = client.get(target, headers=headers)
+        else:
+            response = httpx.get(target, headers=headers, timeout=5)
+        return _has_address(response.json())
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
+async def is_public(url: str, *, client: httpx.AsyncClient | None = None) -> bool:
+    """``resolves`` for async callers; True for any address that is not a quick tunnel."""
+    if not TUNNEL_URL.match(url):
+        return True  # your own PUBLIC_URL: trust it
+    host = urlparse(url).hostname or ""
+    target, headers = _query(host)
+    owns = client is None
+    client = client or httpx.AsyncClient(timeout=5)
+    try:
+        response = await client.get(target, headers=headers)
+        return _has_address(response.json())
+    except (httpx.HTTPError, ValueError):
+        return True  # cannot tell: let Vobiz decide rather than block the call
+    finally:
+        if owns:
+            await client.aclose()
+
+
+def start(port: int, *, timeout_s: float = 90.0) -> Tunnel:
+    """Start a quick tunnel to ``127.0.0.1:port`` and return once its name resolves publicly."""
     exe = shutil.which("cloudflared")
     if exe is None:
         raise TunnelError(
@@ -50,7 +110,15 @@ def start(port: int, *, timeout_s: float = 45.0) -> Tunnel:
             "to an https address that reaches this computer"
         )
     process = subprocess.Popen(
-        [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"],
+        [
+            exe,
+            "tunnel",
+            "--no-autoupdate",
+            "--protocol",
+            "http2",
+            "--url",
+            f"http://127.0.0.1:{port}",
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -64,15 +132,20 @@ def start(port: int, *, timeout_s: float = 45.0) -> Tunnel:
 
     threading.Thread(target=drain, daemon=True).start()
     deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
+    url = ""
+    while time.monotonic() < deadline and not url:
         try:
-            line = lines.get(timeout=0.5)
+            url = find_url(lines.get(timeout=0.5)) or ""
         except queue.Empty:
             if process.poll() is not None:
                 break
-            continue
-        url = find_url(line)
-        if url:
+    while url and time.monotonic() < deadline:
+        if process.poll() is not None:
+            break
+        if resolves(url):
             return Tunnel(url, process)
+        time.sleep(2)
     Tunnel("", process).close()
+    if url:
+        raise TunnelError(f"{url} never appeared in public DNS; run callprobe --tunnel again")
     raise TunnelError("cloudflared did not report a tunnel address; try again in a moment")

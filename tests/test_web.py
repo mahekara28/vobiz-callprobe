@@ -168,3 +168,18 @@ def test_through_the_tunnel_only_vobiz_paths_answer(client):
     assert client.get("/api/setup", headers=proxied).status_code == 404
     assert client.post("/api/calls", json=BODY, headers=proxied).status_code == 404
     assert client.post("/vobiz/answer/nope", headers=proxied).status_code == 200
+
+
+def test_a_dropped_tunnel_is_reported_before_dialing(dialed):
+    async def down(url):
+        return False
+
+    async def dial(*args):
+        dialed.append(args)
+        return "req"
+
+    client = TestClient(create_app(READY, dial=dial, public_check=down))
+    response = client.post("/api/calls", json=BODY)
+    assert response.status_code == 503
+    assert "tunnel" in response.json()["detail"]
+    assert dialed == []
