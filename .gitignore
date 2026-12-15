@@ -23,3 +23,6 @@ callprobe-results/
 .idea/
 .vscode/
 .DS_Store
+
+# Call recordings (local only)
+recordings/

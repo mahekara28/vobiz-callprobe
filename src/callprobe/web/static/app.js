@@ -244,6 +244,7 @@ function watch(id) {
       setState(e.duration_s ? `${label} · ${e.duration_s} s` : label, "");
       $("again").hidden = false;
       source.close();
+      setTimeout(loadRecordings, 1500); // the recording is written just after the call ends
     }
   };
   source.onerror = () => {
@@ -251,6 +252,98 @@ function watch(id) {
     setState("This call is no longer available", "");
     $("again").hidden = false;
   };
+}
+
+// ---- recent calls ---------------------------------------------------------------------------
+
+function when(iso) {
+  const d = new Date(iso);
+  const day = d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${day} · ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+function mmss(s) {
+  s = Math.round(s || 0);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+async function showTranscript(rec, box, button) {
+  if (!box.hidden) {
+    box.hidden = true;
+    button.textContent = "Transcript";
+    return;
+  }
+  if (!box.childElementCount) {
+    const data = await (await fetch(`/api/recordings/${rec.id}`)).json();
+    for (const t of data.transcript || []) {
+      const li = el("li", `line ${t.who}`, t.text);
+      li.dir = "auto";
+      if (t.who === "agent" && t.total_ms != null) {
+        const timing = el("div", "timing");
+        timing.append(el("b", "", seconds(t.total_ms)));
+        if (t.greeting) timing.append(el("span", "", "from pick-up to first words"));
+        else for (const k of ["hear", "think", "speak"]) timing.append(el("span", "", `${k} ${seconds(t[k + "_ms"])}`));
+        li.append(timing);
+      }
+      box.append(li);
+    }
+    if (!box.childElementCount) box.append(el("li", "line note", "Nothing was said on this call."));
+  }
+  box.hidden = false;
+  button.textContent = "Hide transcript";
+}
+
+function renderRecording(rec) {
+  const li = el("li", "rec");
+  const top = el("div", "rec-top");
+  const title = el("div", "rec-title");
+  title.append(el("b", "", rec.agent || "Call"), el("span", "rec-lang", rec.language_name || rec.language));
+  top.append(title, el("span", "mono rec-meta", `${when(rec.started)} · ${mmss(rec.duration_s)}`));
+
+  const audio = el("audio");
+  audio.controls = true;
+  audio.preload = "none";
+  audio.src = `/api/recordings/${rec.id}/audio`;
+
+  const actions = el("div", "rec-actions");
+  if (rec.avg_ms != null) actions.append(el("span", "mono rec-avg", `avg reply ${seconds(rec.avg_ms)}`));
+  const transcript = el("ol", "transcript rec-transcript");
+  transcript.hidden = true;
+  const show = el("button", "link", "Transcript");
+  show.type = "button";
+  show.addEventListener("click", () => showTranscript(rec, transcript, show));
+  const download = el("a", "link", "Download");
+  download.href = audio.src;
+  download.download = `callprobe-${rec.id}.wav`;
+  const del = el("button", "link danger", "Delete");
+  del.type = "button";
+  del.addEventListener("click", async () => {
+    if (!confirm("Delete this recording from your computer?")) return;
+    const r = await fetch(`/api/recordings/${rec.id}`, { method: "DELETE" });
+    if (r.ok || r.status === 404) loadRecordings();
+  });
+  actions.append(show, download, del);
+  li.append(top, audio, actions, transcript);
+  return li;
+}
+
+async function loadRecordings() {
+  try {
+    const data = await (await fetch("/api/recordings")).json();
+    $("recent").hidden = !data.enabled || !data.recordings.length;
+    $("recfolder").textContent = data.enabled ? "saved on this computer" : "";
+    $("recfolder").title = data.folder || "";
+    $("recs").replaceChildren(...data.recordings.map(renderRecording));
+  } catch {
+    $("recent").hidden = true;
+  }
 }
 
 function reset() {
@@ -262,6 +355,7 @@ function reset() {
   $("live").hidden = true;
   $("form").hidden = false;
   $("call").disabled = false;
+  loadRecordings();
 }
 
 $("form").addEventListener("submit", call);
@@ -269,4 +363,5 @@ $("again").addEventListener("click", reset);
 load().then(() => {
   const id = new URLSearchParams(location.search).get("call");
   if (id) watch(id); // a refresh during a call keeps watching it
+  loadRecordings();
 });

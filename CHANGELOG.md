@@ -4,6 +4,16 @@ All notable changes to callprobe. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Call recordings**: every call is saved on this computer (`recordings/`, git-ignored) as a
+  mono 8 kHz WAV of both voices plus its transcript and timings. The page lists recent calls
+  with a player, the transcript, download and delete. Audio that Vobiz dropped on a barge-in
+  is dropped from the recording too. `CALLPROBE_RECORD=0` turns it off;
+  `CALLPROBE_RECORDINGS` moves the folder. Only the last four digits of the number are kept.
+
 ## [0.2.0] - 2026-12-15
 
 callprobe is now a one-page app that calls you. The offline test harness is gone.

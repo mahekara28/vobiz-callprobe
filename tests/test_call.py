@@ -11,6 +11,7 @@ from callprobe.brain import CALL_CONNECTED, BrainError
 from callprobe.call import LiveCall
 from callprobe.gradium.client import GradiumError
 from callprobe.gradium.stt import Heard, HeardEnd, Pause
+from callprobe.recording import Recorder
 
 
 class FakeVobiz:
@@ -120,7 +121,7 @@ class FakeBrain:
 
 
 class Harness:
-    def __init__(self, brain, voice=None, settle_steps=0):
+    def __init__(self, brain, voice=None, settle_steps=0, recorder=None):
         self.vobiz, self.ears, self.voice = FakeVobiz(), FakeEars(), voice or FakeVoice()
         self.brain, self.emitted = brain, []
         self.call = LiveCall(
@@ -130,6 +131,7 @@ class Harness:
             brain=brain,
             emit=self.emitted.append,
             settle_steps=settle_steps,
+            recorder=recorder,
         )
 
     def of(self, kind):
@@ -430,5 +432,38 @@ async def test_the_model_starts_while_the_voice_socket_opens():
     assert greeting["text"] == "Hello there, Saffron House."
     assert greeting["think_ms"] < 150  # the model did not wait for the socket
     assert greeting["speak_ms"] >= 250  # the socket wait shows up as speaking time
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_the_recorder_gets_both_sides_of_the_call():
+    recorder = Recorder()
+    h = Harness(FakeBrain("Hello there."), recorder=recorder)
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.of("agent")) == 1)
+    played = b"".join(base64.b64decode(f["media"]["payload"]) for f in h.vobiz.events("playAudio"))
+    assert bytes(recorder.caller) == b"\xff" * 160
+    assert b"".join(frame for _, frame in recorder.agent) == played
+    h.vobiz.hang_up()
+    await asyncio.wait_for(task, 2)
+
+
+async def test_talking_over_the_agent_cuts_the_recording_too():
+    recorder = Recorder()
+    h = Harness(
+        FakeBrain("One two three four five six seven eight.", "Okay."),
+        voice=FakeVoice(word_s=0.03),
+        recorder=recorder,
+    )
+    task = asyncio.create_task(h.call.run())
+    h.answer()
+    await h.until(lambda: len(h.vobiz.events("playAudio")) >= 2)
+    h.ears.say(Heard("wait", 0.1))
+    await h.until(lambda: len(h.vobiz.events("clearAudio")) == 1)
+    # the reply was queued to start after the caller's one frame, and no more caller audio came
+    # before the barge-in, so none of it had played: the recording drops all of it
+    assert recorder.playhead == len(recorder.caller) == 160
+    assert recorder.agent == []
     h.vobiz.hang_up()
     await asyncio.wait_for(task, 2)
