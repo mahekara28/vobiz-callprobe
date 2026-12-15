@@ -40,6 +40,7 @@ from callprobe.gradium.client import GradiumError
 from callprobe.gradium.stt import Listener
 from callprobe.gradium.tts import SpeechPool
 from callprobe.settings import Settings
+from callprobe.tunnel import is_public
 from callprobe.vobiz import VobizConfig, VobizError, normalize_number, place_call, stream_document
 
 PROXY_HEADERS = ("cf-ray", "cf-connecting-ip", "x-forwarded-for", "forwarded")
@@ -108,6 +109,7 @@ def create_app(
     dial: Dial = place_call,
     make_call: CallFactory = live_call,
     voice_for: Callable[[str], Awaitable[str]] | None = None,
+    public_check: Callable[[str], Awaitable[bool]] = is_public,
 ) -> FastAPI:
     app = FastAPI(title="callprobe", version=__version__, docs_url=None, redoc_url=None)
     rooms: dict[str, Room] = {}
@@ -164,6 +166,12 @@ def create_app(
             instructions = instructions_for(body.agent, body.instructions)
         except (VobizError, AgentError, languages.UnknownLanguageError) as exc:
             raise HTTPException(400, str(exc)) from exc
+        if not await public_check(settings.public_url):
+            raise HTTPException(
+                503,
+                "The tunnel to this computer is down, so Vobiz cannot reach it. Stop callprobe "
+                "(Ctrl+C) and start it again with --tunnel.",
+            )
         try:
             voice_id = await resolve_voice(language.code)
         except GradiumError as exc:
